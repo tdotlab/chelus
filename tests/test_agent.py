@@ -81,6 +81,22 @@ class AgentLoopTests(Base):
         saved = self.store.messages(self.sid)
         self.assertEqual([m["role"] for m in saved], ["user", "assistant", "tool", "assistant"])
 
+    def test_longer_tool_result_also_sends_its_full_text_as_an_output_event(self):
+        (self.tmp / "one.txt").write_text("only line", encoding="utf-8")
+        (self.tmp / "three.txt").write_bytes(b"a\nb\nc")  # bytes: Windows text mode would add \r
+        events = []
+        for name in ("one.txt", "three.txt"):
+            model = FakeModel([
+                {"role": "assistant", "content": None, "tool_calls": [tool_call("read_file", {"path": name})]},
+                {"role": "assistant", "content": "ok"},
+            ])
+            a = agent_mod.Agent(self.s, "k", self.store, self.store.new_session(), lambda s: False,
+                                on_event=lambda k, t: events.append((k, t)), chat_fn=model)
+            a.run_turn("read it")
+        self.assertIn(("result", "only line"), events)
+        self.assertIn(("result", "a"), events)
+        self.assertEqual([t for k, t in events if k == "output"], ["a\nb\nc"])  # one line gets no preview
+
     def test_tool_failure_goes_back_to_model(self):
         model = FakeModel([
             {"role": "assistant", "content": None, "tool_calls": [tool_call("read_file", {"path": "nope.txt"})]},

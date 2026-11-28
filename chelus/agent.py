@@ -843,4 +843,6 @@ class Agent:
         except (tools.ToolError, OSError) as e:
             out, failed = f"error: {e}", True
         self.on_event("result", out.splitlines()[0][:120] if out else "(empty)")
+        if "\n" in out.strip():  # a longer result: a terminal can show a few lines under the first
+            self.on_event("output", out)
         return out, failed

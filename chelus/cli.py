@@ -6,46 +6,90 @@ import argparse
 import sys
 import time
 
-from . import __version__, approval, curator, jobs, learn, memory, notes, provider, review, skill_tools, skills
+from . import __version__, approval, curator, jobs, learn, memory, notes, provider, review, skill_tools, skills, term
 from .agent import LEARN_STEPS, Agent
 from .config import ConfigError, Settings, load_api_key, load_settings
 from .store import SessionBusy, Store
 
 EXIT_OK, EXIT_PROVIDER, EXIT_CONFIG, EXIT_INTERRUPT = 0, 1, 2, 130
 
-CHAT_HELP = ("Commands: /new starts a fresh conversation, /learn [what] turns something into a skill, "
-             "/memory shows what Chelus remembers, /notes the notes folder, /approvals [revoke ID|clear] manages tool grants, "
-             "/quit exits. Ctrl-C cancels the current reply. "
-             "More: chelus skills --help, chelus memory --help")
+CHAT_HINT = "/help lists the commands, /new starts fresh, Ctrl-C cancels a reply, Ctrl-D quits"
+CHAT_HELP = """Commands:
+  /new            start a fresh conversation
+  /learn [what]   turn something into a skill
+  /memory         show what Chelus remembers
+  /notes          the notes folder
+  /approvals      manage tool grants (revoke ID, clear)
+  /quit           exit (Ctrl-D works too)
+Ctrl-C cancels the current reply.
+More: chelus skills --help, chelus memory --help"""
 CHOICE_KEYS = {"o": approval.ONCE, "y": approval.ONCE, "yes": approval.ONCE, "s": approval.SESSION,
                "a": approval.ALWAYS}
 
+EVENT_LABELS = {"tool": "  > ", "result": "    = ", "output": "      ", "denied": "  x denied: ", "retry": "  ~ ",
+                "wait": "  ~ ", "guard": "  ! ", "notice": "  ~ ", "usage": "  . ", "memory": "  + remembered: ",
+                "notes": "  + note: "}
+EVENT_STYLES = {"tool": ("cyan",), "result": ("dim",), "output": ("dim",), "usage": ("dim",), "denied": ("red",),
+                "guard": ("red",), "retry": ("yellow",), "wait": ("yellow",), "notice": ("yellow",),
+                "memory": ("green",), "notes": ("green",)}
+OUTPUT_PREVIEW_LINES = 6
+SPIN = term.Spinner()
+
 
 def _event(kind: str, text: str) -> None:
-    label = {"tool": "  > ", "result": "    = ", "denied": "  x denied: ", "retry": "  ~ ", "wait": "  ~ ",
-             "guard": "  ! ", "notice": "  ~ ", "usage": "  . ", "memory": "  + remembered: ", "notes": "  + note: "}.get(kind, "  ")
-    print(f"{label}{text}", file=sys.stderr, flush=True)
+    """One line (or a few) about what the agent is doing, on stderr. Colour, wrapping to the
+    window and the output preview only apply on a terminal; piped, it is the plain old text."""
+    err = sys.stderr
+    label = EVENT_LABELS.get(kind, "  ")
+    cols = term.columns(err)
+    if kind == "output":
+        if not term.is_tty(err):
+            return
+        text = "\n".join(term.preview(text, OUTPUT_PREVIEW_LINES, cols - len(label) if cols else 0))
+        if not text:
+            return
+    block = term.wrap(term.clean(text), cols, first=label, rest=" " * len(label))
+    styles = EVENT_STYLES.get(kind, ())
+    block = "\n".join(term.paint(err, line, *styles) for line in block.split("\n"))
+    with SPIN.paused():
+        print(block, file=err, flush=True)
+
+
+def _say(text: str, *styles: str, file=None) -> None:
+    """Chat-side notices ([error], [cancelled], started conversation): coloured on a terminal."""
+    file = file or sys.stdout
+    print(term.paint(file, text, *styles), file=file, flush=True)
+
+
+def _reply(text: str) -> str:
+    """The model's reply as it should print: escapes stripped, wrapped, the label coloured."""
+    out = sys.stdout
+    block = term.wrap(term.clean(text).strip(), term.columns(out), first="bot> ")
+    return term.paint(out, "bot>", "bold", "cyan") + block[len("bot>"):]
 
 
 def _ask_permission(req: str) -> str:
     if not isinstance(req, approval.Request):
         req = approval.Request(req)
-    print("\n  " + req.card().replace("\n", "\n  "))
     menu = {approval.ONCE: "[o]nce", approval.SESSION: "[s]ession", approval.ALWAYS: "[a] " + req.label(approval.ALWAYS),
             approval.DENY: "[N]o"}
-    try:
-        answer = input("  ? " + "  ".join(menu[c] for c in req.choices) + " ").strip().lower()
-    except EOFError:
-        return approval.DENY
+    with SPIN.paused():
+        print("\n  " + term.clean(req.card()).replace("\n", "\n  "))
+        try:
+            answer = input("  ? " + "  ".join(menu[c] for c in req.choices) + " ").strip().lower()
+            term.forget_last_input()
+        except EOFError:
+            return approval.DENY
     choice = CHOICE_KEYS.get(answer, approval.DENY)
     return choice if choice in req.choices else approval.DENY
 
 
 def _wait_out(seconds: float, cycle: int, total: int, error: str) -> bool:
     """Interactive chat waits out an outage too; Ctrl-C cancels the wait and the turn."""
-    _event("wait", f"DeepSeek is unavailable ({error}); retrying automatically in {seconds:.0f}s "
-                   f"(try {cycle}/{total}); Ctrl-C to cancel")
-    time.sleep(seconds)
+    with SPIN.paused():  # "thinking" would be a lie while it sleeps
+        _event("wait", f"DeepSeek is unavailable ({error}); retrying automatically in {seconds:.0f}s "
+                       f"(try {cycle}/{total}); Ctrl-C to cancel")
+        time.sleep(seconds)
     return True
 
 
@@ -59,29 +103,49 @@ def _pick_session(store: Store, new: bool, session: int | None) -> int:
     return store.latest_session() or store.new_session()
 
 
+def _last_said(history: list[dict]) -> str:
+    """The owner's latest message in a resumed conversation, shortened, so it is clear what
+    the model will take this to be a continuation of."""
+    for m in reversed(history):
+        if m.get("role") == "user" and isinstance(m.get("content"), str):
+            first = term.clean(m["content"]).strip().split("\n")[0]
+            return first if len(first) <= 70 else first[:67] + "..."
+    return ""
+
+
 def cmd_chat(s: Settings, args: argparse.Namespace) -> int:
     key = load_api_key(s)
     store = Store(s.db_path)
+    readline, hist_path = None, s.data_dir / "chat_history"
     try:
         sid = _pick_session(store, args.new, args.session)
-        past = len(store.messages(sid))
-        print(f"Chelus {__version__} | {s.model} | conversation #{sid}"
-              f"{f' (resumed, {past} messages)' if past else ' (new)'}")
-        print(CHAT_HELP)
+        history = store.messages(sid)
+        past = len(history)
+        out = sys.stdout
+        cols = term.columns(out)
+        head = (f"Chelus {__version__} | {s.model} | conversation #{sid}"
+                f"{f' (resumed, {past} messages)' if past else ' (new)'}")
+        print(term.paint(out, term.wrap(head, cols), "bold"))
+        if past and (last := _last_said(history)):
+            print(term.paint(out, term.wrap(f"you last said: {last}", cols), "dim"))
+        print(term.paint(out, term.wrap(CHAT_HINT, cols), "dim"))
+        readline = term.setup_history(hist_path)
+        you = term.prompt("you> ", "bold", "green", readline=readline is not None)
         agent = Agent(s, key, store, sid, _ask_permission, _event, autorecover=_wait_out)
         while True:
             try:
-                line = input("you> ").strip()
+                line = input(you).strip()
             except (EOFError, KeyboardInterrupt):
                 print()
                 return EXIT_OK
             if not line:
                 continue
+            term.save_history(readline, hist_path)  # per line: a dropped SSH session skips the finally
             if line in ("/quit", "/exit"):
                 return EXIT_OK
             if line == "/new":
                 agent.session_id = store.new_session()
-                print(f"started conversation #{agent.session_id}")
+                _say(f"started conversation #{agent.session_id}", "dim")
                 continue
             if line == "/help":
                 print(CHAT_HELP)
@@ -111,23 +175,26 @@ def cmd_chat(s: Settings, args: argparse.Namespace) -> int:
                 api_text = ("[Background shell runs that ended since the owner's last message:\n\n"
                             + "\n\n".join(done) + "]\n\n" + (api_text or line))
             try:
-                reply = agent.run_turn(line, api_text=api_text, step_limit=steps)
+                with SPIN.running("thinking"):
+                    reply = agent.run_turn(line, api_text=api_text, step_limit=steps)
             except KeyboardInterrupt:
-                print("\n[cancelled]")
+                _say("\n[cancelled]", "dim")
                 continue
             except (provider.ProviderError, SessionBusy) as e:
-                print(f"[error] {e}")
+                _say(f"[error] {term.clean(str(e))}", "red")
                 continue
-            print(f"bot> {reply}")
+            print(_reply(reply) + "\n")
             if agent.review_due or agent.memory_review_due:
                 try:
-                    result = review.run(agent)
+                    with SPIN.running("reviewing"):
+                        result = review.run(agent)
                 except KeyboardInterrupt:
-                    print("\n[review cancelled]")
+                    _say("\n[review cancelled]", "dim")
                     continue
                 if result.staged:
                     print(f"  ~ {len(result.staged)} change(s) wait for you: chelus skills pending")
     finally:
+        term.save_history(readline, hist_path)
         store.close()
 
 

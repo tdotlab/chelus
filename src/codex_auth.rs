@@ -19,8 +19,19 @@ pub const CODEX_ISSUER: &str = "https://auth.openai.com";
 pub const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 pub const CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
 pub const CODEX_REFRESH_SKEW_S: f64 = 120.0;
-pub const CODEX_DEFAULT_MODEL: &str = "gpt-5.4";
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6-luna";
 const MAX_AUTH_BODY_BYTES: usize = 1024 * 1024;
+const CODEX_CLIENT_VERSION: &str = "0.174.0";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexModel {
+    pub slug: String,
+    pub display_name: String,
+    pub description: String,
+    pub default_effort: String,
+    pub efforts: Vec<(String, String)>,
+    pub visible: bool,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CodexTokens {
@@ -433,6 +444,92 @@ pub fn exchange_authorization_code(
     })
 }
 
+pub fn fetch_models(
+    agent: &ureq::Agent,
+    base_url: &str,
+    access_token: &str,
+) -> Result<Vec<CodexModel>, String> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/models?client_version={CODEX_CLIENT_VERSION}");
+    let is_official = url::Url::parse(base).ok().is_some_and(|u| {
+        u.scheme() == "https"
+            && u.host_str() == Some("chatgpt.com")
+            && u.path().trim_end_matches('/').starts_with("/backend-api/codex")
+    });
+    let mut req = agent
+        .get(&url)
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .set("Accept", "application/json");
+    if is_official {
+        req = req
+            .set("User-Agent", &format!("Chelus/{}", crate::config::VERSION))
+            .set("originator", "chelus");
+    } else {
+        req = req
+            .set(
+                "User-Agent",
+                &format!("codex_cli_rs/{} (Chelus)", crate::config::VERSION),
+            )
+            .set("originator", "codex_cli_rs");
+    }
+    for (k, v) in jwt_account_headers(access_token) {
+        req = req.set(&k, &v);
+    }
+    let resp = req.call().map_err(|e| match e {
+        ureq::Error::Status(code, r) => {
+            let raw = read_capped(r).unwrap_or_default();
+            let preview: String = String::from_utf8_lossy(&raw).chars().take(200).collect();
+            format!("model list returned HTTP {code}: {preview}")
+        }
+        ureq::Error::Transport(t) => format!("could not reach {url}: {t}"),
+    })?;
+    let raw = read_capped(resp)?;
+    let val: Value =
+        serde_json::from_slice(&raw).map_err(|e| format!("invalid /models JSON: {e}"))?;
+    let arr = val
+        .get("models")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "response missing 'models' array".to_string())?;
+    let mut out = Vec::new();
+    for item in arr {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let Some(slug) = non_empty(obj.get("slug")).or_else(|| non_empty(obj.get("id"))) else {
+            continue;
+        };
+        let display_name = non_empty(obj.get("display_name")).unwrap_or_else(|| slug.clone());
+        let description = non_empty(obj.get("description")).unwrap_or_default();
+        let default_effort =
+            non_empty(obj.get("default_reasoning_level")).unwrap_or_else(|| "medium".to_string());
+        let visible = obj
+            .get("visibility")
+            .and_then(Value::as_str)
+            .map(|v| !v.eq_ignore_ascii_case("hide"))
+            .unwrap_or(true);
+        let mut efforts = Vec::new();
+        if let Some(levels) = obj.get("supported_reasoning_levels").and_then(Value::as_array) {
+            for lvl in levels {
+                if let Some(lo) = lvl.as_object() {
+                    if let Some(eff) = non_empty(lo.get("effort")) {
+                        let desc = non_empty(lo.get("description")).unwrap_or_default();
+                        efforts.push((eff, desc));
+                    }
+                }
+            }
+        }
+        out.push(CodexModel {
+            slug,
+            display_name,
+            description,
+            default_effort,
+            efforts,
+            visible,
+        });
+    }
+    Ok(out)
+}
+
 pub fn login_interactive(s: &Settings, issuer_override: Option<&str>) -> Result<CodexTokens, String> {
     let issuer = effective_issuer(issuer_override);
     let agent = ureq::AgentBuilder::new()
@@ -440,18 +537,54 @@ pub fn login_interactive(s: &Settings, issuer_override: Option<&str>) -> Result<
         .timeout_read(Duration::from_secs(30))
         .timeout_write(Duration::from_secs(15))
         .build();
-    let dc = request_device_code(&agent, &issuer, CODEX_CLIENT_ID)?;
+    let spin = crate::term::Spinner::new();
+    spin.start("Requesting device code...");
+    let dc_res = request_device_code(&agent, &issuer, CODEX_CLIENT_ID);
+    spin.stop();
+    let dc = dc_res?;
+
+    let tty = crate::term::stdout_is_tty();
+    let use_color = crate::term::color_on(tty);
+    let url_styled = crate::term::paint(tty, &dc.verification_url, &["cyan"]);
+    let code_styled = crate::term::paint(tty, &dc.user_code, &["bold", "cyan"]);
+    let dim_exp = crate::term::paint(tty, "(expires in 15 min)", &["dim"]);
+    let bar = if use_color { "│" } else { "|" };
+    let rule = if use_color {
+        "────────────────────────────────────────"
+    } else {
+        "----------------------------------------"
+    };
+    let top = if use_color { format!("┌{rule}") } else { format!("+{rule}") };
+    let bot = if use_color { format!("└{rule}") } else { format!("+{rule}") };
+    println!("\n{}", crate::term::paint(tty, &top, &["dim"]));
     println!(
-        "\nSign in with your ChatGPT account (device-code authorization):\n\n\
-         1. Open this link in any browser:\n   {}\n\n\
-         2. Enter this one-time code (expires in 15 minutes):\n   {}\n\n\
-         Waiting for approval...",
-        dc.verification_url, dc.user_code
+        "{} {}",
+        crate::term::paint(tty, bar, &["dim"]),
+        crate::term::paint(tty, "Sign in with ChatGPT", &["bold"])
     );
+    println!("{}", crate::term::paint(tty, bar, &["dim"]));
+    println!("{} 1. Open:  {url_styled}", crate::term::paint(tty, bar, &["dim"]));
+    println!("{} 2. Enter: {code_styled}  {dim_exp}", crate::term::paint(tty, bar, &["dim"]));
+    println!("{}\n", crate::term::paint(tty, &bot, &["dim"]));
     let _ = std::io::stdout().flush();
 
-    let (code, verifier) = poll_device_code(&agent, &issuer, &dc, 15 * 60)?;
-    let tokens = exchange_authorization_code(&agent, &issuer, CODEX_CLIENT_ID, &code, &verifier)?;
+    let wait_spin = crate::term::Spinner::new();
+    if crate::term::color_on(crate::term::stderr_is_tty()) {
+        wait_spin.start("Waiting for browser approval...");
+    } else {
+        println!("Waiting for approval in browser...");
+        let _ = std::io::stdout().flush();
+    }
+    let poll_res = poll_device_code(&agent, &issuer, &dc, 15 * 60);
+    wait_spin.stop();
+    let (code, verifier) = poll_res?;
+
+    let ex_spin = crate::term::Spinner::new();
+    ex_spin.start("Completing sign-in...");
+    let tok_res =
+        exchange_authorization_code(&agent, &issuer, CODEX_CLIENT_ID, &code, &verifier);
+    ex_spin.stop();
+    let tokens = tok_res?;
     save_tokens(s, &tokens)?;
     Ok(tokens)
 }

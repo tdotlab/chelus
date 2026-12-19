@@ -307,7 +307,10 @@ fn codex_payload_builder_and_sse_parser() {
     assert_eq!(p["stream"], true);
     assert!(p.get("max_tokens").is_none());
     assert!(p.get("temperature").is_none());
-    assert_eq!(p["reasoning"]["effort"], "xhigh");
+    assert_eq!(p["reasoning"]["effort"], "max");
+    let mut s_ultra = s.clone();
+    s_ultra.reasoning_effort = "ultra".to_string();
+    assert_eq!(build_codex_payload(&s_ultra, &msgs, &tools)["reasoning"]["effort"], "ultra");
     let inp = p["input"].as_array().unwrap();
     assert_eq!(inp[1]["call_id"], "call_1");
     assert_eq!(inp[2]["call_id"], "call_1");
@@ -319,6 +322,73 @@ fn codex_payload_builder_and_sse_parser() {
     let err = parse_codex_sse(err_sse).unwrap_err();
     assert!(err.retryable);
     assert!(err.message.contains("Slow down"));
+}
+
+#[test]
+fn codex_fetch_models_and_write_config_updates() {
+    let jwt = make_jwt(&json!({
+        "exp": (now_secs() + 3600.0) as i64,
+        "https://api.openai.com/auth": { "chatgpt_account_id": "acct_models" }
+    }));
+    let models_body = json!({
+        "models": [
+            {
+                "slug": "gpt-6.3-astra",
+                "display_name": "GPT-6.3-Astra",
+                "description": "Most capable.",
+                "default_reasoning_level": "low",
+                "visibility": "list",
+                "supported_reasoning_levels": [
+                    {"effort": "low", "description": "Fast"},
+                    {"effort": "ultra", "description": "Auto delegation"}
+                ]
+            },
+            {
+                "slug": "gpt-reserve",
+                "display_name": "GPT-Reserve",
+                "visibility": "hide",
+                "default_reasoning_level": "medium",
+                "supported_reasoning_levels": []
+            }
+        ]
+    })
+    .to_string();
+    let (base, seen, server) = spawn_http_mock(vec![(200, "application/json", models_body)]);
+    let models = codex_auth::fetch_models(&ureq::agent(), &base, &jwt).unwrap();
+    server.join().unwrap();
+
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].slug, "gpt-6.3-astra");
+    assert!(models[0].visible);
+    assert_eq!(models[0].default_effort, "low");
+    assert_eq!(models[0].efforts[1].0, "ultra");
+    assert!(!models[1].visible);
+    assert!(seen.lock().unwrap()[0].contains("GET /models?client_version="));
+
+    // write_config_updates preserves unrelated keys and removes profile when requested.
+    let tmp = TempDir::new().unwrap();
+    let s = temp_settings(&tmp);
+    fs::write(
+        s.config_dir.join("config.toml"),
+        "profile = \"local\"\nnotes_dir = \"/tmp/my_notes\"\n",
+    )
+    .unwrap();
+    chelus::setup::write_config_updates(
+        &s,
+        &[
+            ("provider", toml::Value::String("codex".to_string())),
+            ("model", toml::Value::String("gpt-6-luna".to_string())),
+            ("reasoning_effort", toml::Value::String("medium".to_string())),
+        ],
+        &["profile"],
+    )
+    .unwrap();
+    let updated = fs::read_to_string(s.config_dir.join("config.toml")).unwrap();
+    assert!(!updated.contains("profile ="));
+    assert!(updated.contains("notes_dir = \"/tmp/my_notes\""));
+    assert!(updated.contains("provider = \"codex\""));
+    assert!(updated.contains("model = \"gpt-6-luna\""));
+    assert!(updated.contains("reasoning_effort = \"medium\""));
 }
 
 #[test]

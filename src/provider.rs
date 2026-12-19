@@ -677,11 +677,7 @@ pub fn build_codex_payload(s: &Settings, messages: &[Value], tools: &[Value]) ->
     }
 
     if s.thinking {
-        let effort = match s.reasoning_effort.as_str() {
-            "max" => "xhigh",
-            other => other,
-        };
-        map.insert("reasoning".to_string(), json!({ "effort": effort }));
+        map.insert("reasoning".to_string(), json!({ "effort": s.reasoning_effort }));
     }
 
     payload

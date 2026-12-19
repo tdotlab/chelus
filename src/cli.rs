@@ -27,16 +27,17 @@ pub const EXIT_PROVIDER: i32 = 1;
 pub const EXIT_CONFIG: i32 = 2;
 pub const EXIT_INTERRUPT: i32 = 130;
 
-const CHAT_HINT: &str = "/help lists the commands, /new starts fresh, Ctrl-C cancels a reply, Ctrl-D quits";
-const CHAT_HELP: &str = "Commands:\n\
-  /new            start a fresh conversation\n\
-  /learn [what]   turn something into a skill\n\
-  /memory         show what Chelus remembers\n\
-  /notes          the notes folder\n\
-  /approvals      manage tool grants (revoke ID, clear)\n\
-  /quit           exit (Ctrl-D works too)\n\
-Ctrl-C cancels the current reply.\n\
-More: chelus skills --help, chelus memory --help";
+const CHAT_HINT: &str = "/help lists commands, /model switches model, /new starts fresh, Ctrl-C cancels, Ctrl-D quits";
+const CHAT_HELP: &str = "Commands:
+  /model          pick or switch model and reasoning level
+  /new            start a fresh conversation
+  /learn [what]   turn something into a skill
+  /memory         show what Chelus remembers
+  /notes          the notes folder
+  /approvals      manage tool grants (revoke ID, clear)
+  /quit           exit (Ctrl-D works too)
+Ctrl-C cancels the current reply.
+More: chelus setup, chelus login --help, chelus skills --help";
 
 #[derive(Parser)]
 #[command(name = "chelus", version = VERSION, about = "Chelus: a small agent that lives on this phone.")]
@@ -115,6 +116,10 @@ enum Commands {
         check: bool,
         name: Vec<String>,
     },
+    /// Interactive setup wizard (ChatGPT sign-in, API key, model & reasoning)
+    Setup,
+    /// Pick or switch the active model and reasoning effort
+    Model,
     /// Sign in with a ChatGPT account (Codex device-code OAuth; no API key needed)
     Login {
         /// Show current ChatGPT/Codex sign-in status
@@ -126,9 +131,18 @@ enum Commands {
         /// Remove saved ChatGPT/Codex tokens
         #[arg(long)]
         logout: bool,
-        /// Write provider="codex" settings to config.toml
+        /// Kept for compatibility (login now configures automatically on TTY)
         #[arg(long)]
         configure: bool,
+        /// Save tokens without prompting for model/reasoning or updating config.toml
+        #[arg(long)]
+        no_configure: bool,
+        /// Set model slug non-interactively (skips model picker)
+        #[arg(long)]
+        model: Option<String>,
+        /// Set reasoning effort non-interactively (low|medium|high|xhigh|max|ultra|off)
+        #[arg(long)]
+        effort: Option<String>,
     },
 }
 
@@ -225,18 +239,37 @@ fn pick_session(store: &Store, new: bool, session: Option<i64>) -> Result<i64, C
     }
 }
 
-fn cmd_chat(s: &Settings, new: bool, session: Option<i64>) -> Result<i32, ConfigError> {
-    let key = load_api_key(s)?;
-    let store = Store::open(&s.db_path())
+fn cmd_chat(s_in: &Settings, new: bool, session: Option<i64>) -> Result<i32, ConfigError> {
+    let mut s = s_in.clone();
+    let key = match load_api_key(&s) {
+        Ok(k) => k,
+        Err(e) => {
+            if std::io::IsTerminal::is_terminal(&io::stdin())
+                && std::io::IsTerminal::is_terminal(&io::stdout())
+            {
+                s = crate::setup::run_wizard(&s)?;
+                load_api_key(&s)?
+            } else {
+                return Err(e);
+            }
+        }
+    };
+    let s_ref = &s;
+    let store = Store::open(&s_ref.db_path())
         .map_err(|e| ConfigError(format!("cannot open history database: {e}")))?;
-    let client = ProviderClient::new(s.request_timeout);
+    let client = ProviderClient::new(s_ref.request_timeout);
     let mut sid = pick_session(&store, new, session)?;
     let history = store.messages(sid).unwrap_or_default();
     let past = history.len();
     let tty = term::stdout_is_tty();
     let cols = term::columns(tty);
+    let effort_tag = if s.thinking {
+        format!(" ({})", s.reasoning_effort)
+    } else {
+        String::new()
+    };
     let head = format!(
-        "Chelus {VERSION} | {} | conversation #{sid}{}",
+        "Chelus {VERSION} | {}{effort_tag} | conversation #{sid}{}",
         s.model,
         if past > 0 {
             format!(" (resumed, {past} messages)")
@@ -287,20 +320,27 @@ fn cmd_chat(s: &Settings, new: bool, session: Option<i64>) -> Result<i32, Config
             println!("{CHAT_HELP}");
             continue;
         }
+        if line == "/model" {
+            match crate::setup::pick_model_interactive(&s) {
+                Ok(updated) => s = updated,
+                Err(e) => eprintln!("{}", term::paint(term::stderr_is_tty(), &format!("[model] {e}"), &["red"])),
+            }
+            continue;
+        }
         if line == "/approvals" || line.starts_with("/approvals ") {
             let rest = line.strip_prefix("/approvals").unwrap_or("").trim();
             println!("{}", approval::manage(&store, rest));
             continue;
         }
         if line == "/memory" {
-            println!("{}", memory::owner_view(s));
+            println!("{}", memory::owner_view(&s));
             continue;
         }
         if line == "/notes" || line.starts_with("/notes ") || line.starts_with("/note ") {
             let mut it = line.splitn(2, |c: char| c.is_whitespace());
             let cmd = it.next().unwrap_or("/notes");
             let rest = it.next().unwrap_or("").trim();
-            println!("{}", notes::owner_command(s, cmd, rest));
+            println!("{}", notes::owner_command(&s, cmd, rest));
             continue;
         }
 
@@ -312,11 +352,11 @@ fn cmd_chat(s: &Settings, new: bool, session: Option<i64>) -> Result<i32, Config
                 continue;
             }
             let arg = line["/learn".len()..].trim();
-            api_text = Some(learn::build_prompt(s, arg));
+            api_text = Some(learn::build_prompt(&s, arg));
             step_limit = Some(LEARN_STEPS);
         }
 
-        let done_jobs = jobs::collect(s);
+        let done_jobs = jobs::collect(&s);
         for text in &done_jobs {
             println!("{text}");
         }
@@ -339,7 +379,7 @@ fn cmd_chat(s: &Settings, new: bool, session: Option<i64>) -> Result<i32, Config
 
         spin.start("thinking");
         let (res, review_due, mem_review_due) = {
-            let mut agent = Agent::new(s, &key, &store, &client, sid, &mut approve_cb, &mut on_event);
+            let mut agent = Agent::new(&s, &key, &store, &client, sid, &mut approve_cb, &mut on_event);
             agent.cancel_flag = Some(Arc::clone(&cancel));
             agent.autorecover = Some(&mut recover_cb);
             let r = agent.run_turn(line, api_text.as_deref(), step_limit, None);
@@ -356,7 +396,7 @@ fn cmd_chat(s: &Settings, new: bool, session: Option<i64>) -> Result<i32, Config
                 println!("{prefix}{rest}\n");
                 if (review_due || mem_review_due) && !s.is_local() {
                     spin.start("reviewing");
-                    let rr = review::run(s, &key, &store, &client, sid, false, review_due, mem_review_due);
+                    let rr = review::run(&s, &key, &store, &client, sid, false, review_due, mem_review_due);
                     spin.stop();
                     if !rr.staged.is_empty() {
                         println!("  ~ {} change(s) wait for you: chelus skills pending", rr.staged.len());
@@ -831,12 +871,26 @@ pub fn run() -> i32 {
             println!("{out}");
             Ok(EXIT_OK)
         }
+        Commands::Setup => crate::setup::run_wizard(&s).map(|_| EXIT_OK),
+        Commands::Model => crate::setup::pick_model_interactive(&s).map(|_| EXIT_OK),
         Commands::Login {
             status,
             import,
             logout,
             configure,
-        } => cmd_login(&s, status, import.as_deref(), logout, configure),
+            no_configure,
+            model,
+            effort,
+        } => cmd_login(
+            &s,
+            status,
+            import.as_deref(),
+            logout,
+            configure,
+            no_configure,
+            model.as_deref(),
+            effort.as_deref(),
+        ),
     };
 
     match res {
@@ -848,43 +902,16 @@ pub fn run() -> i32 {
     }
 }
 
-fn configure_codex_toml(s: &Settings) -> Result<(), ConfigError> {
-    let cfg_path = s.config_dir.join("config.toml");
-    let mut table: toml::map::Map<String, toml::Value> = if cfg_path.exists() {
-        let raw = std::fs::read_to_string(&cfg_path)
-            .map_err(|e| ConfigError(format!("could not read {}: {e}", cfg_path.display())))?;
-        let val: toml::Value = toml::from_str(&raw)
-            .map_err(|e| ConfigError(format!("invalid {}: {e}", cfg_path.display())))?;
-        val.as_table().cloned().unwrap_or_default()
-    } else {
-        toml::map::Map::new()
-    };
-    table.insert(
-        "provider".to_string(),
-        toml::Value::String("codex".to_string()),
-    );
-    table.insert(
-        "base_url".to_string(),
-        toml::Value::String(crate::codex_auth::CODEX_BASE_URL.to_string()),
-    );
-    table.insert(
-        "model".to_string(),
-        toml::Value::String(crate::codex_auth::CODEX_DEFAULT_MODEL.to_string()),
-    );
-    let rendered = toml::to_string_pretty(&toml::Value::Table(table))
-        .map_err(|e| ConfigError(format!("failed to encode config.toml: {e}")))?;
-    crate::fs_util::atomic_write_str(&cfg_path, &rendered, 0o600, false)
-        .map_err(|e| ConfigError(format!("failed to write {}: {e}", cfg_path.display())))?;
-    println!("Updated {} to use provider = \"codex\" ({}).", cfg_path.display(), crate::codex_auth::CODEX_DEFAULT_MODEL);
-    Ok(())
-}
-
+#[allow(clippy::too_many_arguments)]
 fn cmd_login(
     s: &Settings,
     status: bool,
     import: Option<&str>,
     logout: bool,
     configure: bool,
+    no_configure: bool,
+    preset_model: Option<&str>,
+    preset_effort: Option<&str>,
 ) -> Result<i32, ConfigError> {
     use crate::codex_auth;
     if logout {
@@ -909,7 +936,7 @@ fn cmd_login(
                 return Ok(EXIT_OK);
             }
             Ok(None) => {
-                println!("Not signed in to ChatGPT/Codex. Run `chelus login` (or `chelus login --import`).");
+                println!("Not signed in to ChatGPT/Codex. Run `chelus setup` or `chelus login` (or `chelus login --import`).");
                 return Ok(EXIT_PROVIDER);
             }
             Err(e) => {
@@ -918,6 +945,8 @@ fn cmd_login(
             }
         }
     }
+    let tty = term::stdout_is_tty();
+    let check = if term::color_on(tty) { "✓" } else { "OK" };
     let tokens = if let Some(raw_path) = import {
         let p_opt = if raw_path.trim().is_empty() {
             None
@@ -926,7 +955,11 @@ fn cmd_login(
         };
         match codex_auth::import_codex_cli_tokens(s, p_opt) {
             Ok(t) => {
-                println!("Imported ChatGPT/Codex tokens into {}.", codex_auth::auth_path(s).display());
+                println!(
+                    "{} Imported ChatGPT/Codex tokens into {}.",
+                    term::paint(tty, check, &["bold", "green"]),
+                    codex_auth::auth_path(s).display()
+                );
                 t
             }
             Err(e) => {
@@ -937,7 +970,11 @@ fn cmd_login(
     } else {
         match codex_auth::login_interactive(s, None) {
             Ok(t) => {
-                println!("Signed in! Saved tokens to {} (mode 0600).", codex_auth::auth_path(s).display());
+                println!(
+                    "{} {}",
+                    term::paint(tty, check, &["bold", "green"]),
+                    term::paint(tty, "Signed in to ChatGPT!", &["bold"])
+                );
                 t
             }
             Err(e) => {
@@ -946,14 +983,54 @@ fn cmd_login(
             }
         }
     };
-    println!("{}", codex_auth::token_summary(&tokens));
-    if configure {
-        configure_codex_toml(s)?;
+    println!(
+        "{}\n",
+        term::wrap(&codex_auth::token_summary(&tokens), term::columns(tty), "  ", "  ")
+    );
+
+    let should_configure =
+        !no_configure && (configure || preset_model.is_some() || preset_effort.is_some() || tty);
+    if should_configure {
+        let codex_settings = Settings {
+            provider: "codex".to_string(),
+            base_url: codex_auth::CODEX_BASE_URL.to_string(),
+            model: if s.is_codex() {
+                s.model.clone()
+            } else {
+                String::new()
+            },
+            ..s.clone()
+        };
+        let (model, thinking, effort) = if !tty && preset_model.is_none() {
+            (codex_auth::CODEX_DEFAULT_MODEL.to_string(), true, "medium".to_string())
+        } else {
+            crate::setup::pick_codex_model_and_effort(
+                &codex_settings,
+                &tokens.access_token,
+                preset_model,
+                preset_effort,
+            )?
+        };
+        crate::setup::write_config_updates(
+            s,
+            &[
+                ("provider", toml::Value::String("codex".to_string())),
+                ("base_url", toml::Value::String(codex_auth::CODEX_BASE_URL.to_string())),
+                ("model", toml::Value::String(model)),
+                ("thinking", toml::Value::Boolean(thinking)),
+                ("reasoning_effort", toml::Value::String(effort)),
+            ],
+            &["profile"],
+        )?;
+        let updated = load_settings()?;
+        crate::setup::print_ready_summary(
+            &updated,
+            Some("Run `chelus` to start chatting, or `/model` anytime to switch."),
+        );
     } else if !s.is_codex() {
         println!(
-            "\nTo use your ChatGPT account, run `chelus login --configure` or add to {}:\n  provider = \"codex\"\n  model = \"{}\"",
-            s.config_dir.join("config.toml").display(),
-            codex_auth::CODEX_DEFAULT_MODEL
+            "Run `chelus setup` or `chelus model` to pick a model and update {}.",
+            s.config_dir.join("config.toml").display()
         );
     }
     Ok(EXIT_OK)

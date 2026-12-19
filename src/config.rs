@@ -379,9 +379,12 @@ pub fn validate_settings(s: &Settings, path: &Path) -> Result<(), ConfigError> {
             s.config_dir.display()
         )));
     }
-    if !matches!(s.reasoning_effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
+    if !matches!(
+        s.reasoning_effort.as_str(),
+        "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+    ) {
         return Err(ConfigError(format!(
-            "reasoning_effort in {p} must be \"low\", \"medium\", \"high\", \"xhigh\" or \"max\""
+            "reasoning_effort in {p} must be \"low\", \"medium\", \"high\", \"xhigh\", \"max\", or \"ultra\""
         )));
     }
     // Audit fix: validate numeric bounds.
@@ -457,7 +460,7 @@ pub fn load_api_key(s: &Settings) -> Result<String, ConfigError> {
             Ok(Some(_)) => return Ok(String::new()),
             Ok(None) => {
                 return Err(ConfigError(
-                    "not signed in to ChatGPT/Codex. Run `chelus login` (or `chelus login --import` to import ~/.codex/auth.json)."
+                    "not signed in to ChatGPT/Codex yet. Run `chelus setup` or `chelus login` (or `chelus login --import`)."
                         .to_string(),
                 ));
             }
@@ -488,12 +491,12 @@ pub fn load_api_key(s: &Settings) -> Result<String, ConfigError> {
     }
     if key.is_empty() {
         let hint = if !s.api_key_env.is_empty() {
-            format!(" or set {}", s.api_key_env)
+            format!(", or set {}", s.api_key_env)
         } else {
             String::new()
         };
         return Err(ConfigError(format!(
-            "no API key. Put it in {} (chmod 600){hint}.",
+            "no API key configured. Run `chelus setup` to sign in with ChatGPT or enter a key (or put it in {}{hint}).",
             path.display()
         )));
     }

@@ -17,6 +17,7 @@ pub mod repetition;
 pub mod review;
 pub mod schedule;
 pub mod session_search;
+pub mod setup;
 pub mod skills;
 pub mod spill;
 pub mod stats;

@@ -20,3 +20,8 @@ persona.md
 .idea/
 .DS_Store
 Thumbs.db
+
+# Rust / SQLite WAL
+/target/
+*.sqlite3-wal
+*.sqlite3-shm

@@ -56,6 +56,13 @@ def _validate_token_type(obj):
         raise AuthError('auth response has unsupported token_type')
 
 
+class CodexModel(str):
+    def __new__(cls, name, levels):
+        model = super().__new__(cls, name)
+        model.reasoning_levels = levels
+        return model
+
+
 def fetch_models(access_token):
     """Fetch visible model slugs from the official Codex endpoint, without redirects."""
     if not _is_valid_token(access_token):
@@ -99,7 +106,10 @@ def fetch_models(access_token):
                 continue
             slug = item.get('slug') or item.get('id')
             if isinstance(slug, str) and slug.strip() and slug.strip() not in models:
-                models.append(slug.strip())
+                raw_levels = item.get('supported_reasoning_levels')
+                levels = [level['effort'] for level in raw_levels
+                          if isinstance(level, dict) and isinstance(level.get('effort'), str)] if isinstance(raw_levels, list) else []
+                models.append(CodexModel(slug.strip(), levels))
         return models
     except urllib.error.HTTPError as exc:
         code = exc.code

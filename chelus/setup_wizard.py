@@ -228,7 +228,7 @@ def _choose_discovered(inp, out, discover_models, current=''):
         if isinstance(item, str):
             name = item.strip()
             if name and all(32 <= ord(c) <= 126 for c in name) and name not in models:
-                models.append(name)
+                models.append(item if name == item else name)
     if not failed and discover_models and not models:
         out.write('No models discovered; enter a model name manually.\n')
     if models:
@@ -249,6 +249,32 @@ def _choose_discovered(inp, out, discover_models, current=''):
     return model
 
 
+def _codex_levels(model):
+    return [level for level in getattr(model, 'reasoning_levels', ())
+            if level in ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')]
+
+
+def _codex_effort(inp, out, model, current='default'):
+    levels = _codex_levels(model)
+    if not levels:
+        out.write('Reasoning capabilities unknown; using provider default (not off).\n')
+        return 'default'
+    options = ['default'] + list(dict.fromkeys(levels))
+    out.write('Reasoning (default lets the provider decide):\n')
+    for i, option in enumerate(options, 1):
+        out.write(f'{i}) {option}\n')
+    return options[_choice(inp, out, 'Choose reasoning', len(options),
+                           options.index(current) + 1 if current in options else 1) - 1]
+
+
+def _effective_profile(data, root):
+    from .config import Settings, apply_profile
+    settings = Settings(profile=data.get('profile', 'full'), provider=data.get('provider', 'deepseek'),
+                        thinking=data.get('thinking', False), config_dir=root, data_dir=root, cache_dir=root)
+    apply_profile(settings, set(data))
+    return settings
+
+
 def pick_model_interactive(config_dir, *, input_stream=None, output_stream=None, discover_models=None):
     """Update model settings; return parsed config or None on cancellation/non-TTY.
 
@@ -263,13 +289,18 @@ def pick_model_interactive(config_dir, *, input_stream=None, output_stream=None,
     path = Path(config_dir) / 'config.toml'
     initial = _read_bytes_or_none(path)
     data = tomllib.loads(initial.decode('utf-8')) if initial is not None else {}
+    provider = _effective_profile(data, path.parent).provider
     try:
-        if data.get('provider', 'deepseek') == 'deepseek':
+        if provider == 'deepseek':
             updates = _deepseek_model(inp, out, data.get('model', ''))
-        elif data.get('provider') == 'chatgpt':
+        elif provider == 'chatgpt':
             if discover_models is None:
                 out.write('Model discovery is unavailable; enter a model name manually.\n')
-            updates = {'model': _choose_discovered(inp, out, discover_models, data.get('model', ''))}
+            model = _choose_discovered(inp, out, discover_models, data.get('model', ''))
+            updates = {'model': str(model)}
+            if model != data.get('model'):
+                updates['codex_reasoning_effort'] = 'default'
+                out.write('Reasoning reset to provider default for the new model. Use /reasoning to change it.\n')
         else:
             model = _line(inp, out, 'Model name', data.get('model'), show_default=False)
             if not model:
@@ -279,6 +310,50 @@ def pick_model_interactive(config_dir, *, input_stream=None, output_stream=None,
         if data is None:
             out.write('Configuration changed during model selection; no changes saved.\n')
         return data
+    except (EOFError, KeyboardInterrupt, _Cancelled):
+        return None
+
+
+def pick_reasoning_interactive(config_dir, *, input_stream=None, output_stream=None, discover_models=None):
+    inp = input_stream if input_stream is not None else sys.stdin
+    out = output_stream if output_stream is not None else sys.stdout
+    if not inp.isatty() or not out.isatty():
+        return None
+    root = Path(config_dir)
+    initial = _read_bytes_or_none(root / 'config.toml')
+    data = tomllib.loads(initial.decode('utf-8')) if initial is not None else {}
+    effective = _effective_profile(data, root)
+    try:
+        provider = effective.provider
+        if provider == 'chatgpt':
+            current = data.get('codex_reasoning_effort', data.get('reasoning_effort', 'high')
+                               if effective.thinking else 'default')
+            out.write(f'Current Codex reasoning: {current} (default is not off).\n')
+            try:
+                models = list(discover_models() or ()) if discover_models else []
+            except Exception:
+                models = []
+            model = next((m for m in models if m == data.get('model')), None)
+            if not _codex_levels(model):
+                out.write('Reasoning capabilities unavailable; existing setting unchanged.\n')
+                return None
+            updates = {'codex_reasoning_effort': _codex_effort(inp, out, model, current)}
+        elif provider == 'deepseek':
+            out.write('1) low\n2) high\n3) max\n4) off\n')
+            current = data.get('reasoning_effort', 'high') if effective.thinking else 'off'
+            options = ('low', 'high', 'max', 'off')
+            out.write(f'Current DeepSeek reasoning: {current}\n')
+            selected = options[_choice(inp, out, 'Choose reasoning', 4, options.index(current) + 1) - 1]
+            updates = {'thinking': selected != 'off'}
+            if selected != 'off':
+                updates['reasoning_effort'] = selected
+        else:
+            out.write('Reasoning selection is not available for this provider.\n')
+            return None
+        result = _commit_config(root, initial, updates)
+        if result is None:
+            out.write('Configuration changed during reasoning selection; no changes saved.\n')
+        return result
     except (EOFError, KeyboardInterrupt, _Cancelled):
         return None
 
@@ -319,6 +394,7 @@ def run_wizard(config_dir, *, input_stream=None, output_stream=None, secret_inpu
             if discover_models is None:
                 output_stream.write('Model discovery is unavailable; enter a model name manually.\n')
             model = _choose_discovered(input_stream, output_stream, discover_models)
+            effort = _codex_effort(input_stream, output_stream, model)
             current_config = _read_bytes_or_none(config_path)
             if current_config != initial_config:
                 output_stream.write('Configuration changed during setup; no changes saved.\n')
@@ -326,7 +402,8 @@ def run_wizard(config_dir, *, input_stream=None, output_stream=None, secret_inpu
             root = Path(config_dir)
             staged = stage_auth(signed_in) if stage_auth else None
             try:
-                updates = {'profile': 'full', 'provider': 'chatgpt', 'model': model}
+                updates = {'profile': 'full', 'provider': 'chatgpt', 'model': str(model),
+                           'codex_reasoning_effort': effort}
                 if staged is not None:
                     updates['codex_auth_file'] = staged.name
                 data = _commit_config(root, initial_config, updates,

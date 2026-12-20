@@ -197,7 +197,19 @@ Keep it private (`chmod 600`). Shell commands Chelus runs inherit these variable
 
 ## Configuration
 
-Optional settings go in `~/.config/chelus/config.toml`. For example:
+Optional settings go in `~/.config/chelus/config.toml`.
+
+With Codex, setup offers recognized reasoning levels advertised for the selected model. In chat,
+use `/reasoning` to inspect or change the level, and `/model` to select a model. Changing
+models resets Codex reasoning to the provider default; selecting the same model keeps it.
+The separate `codex_reasoning_effort` setting defaults to `"default"`, which omits an
+explicit effort and lets the provider decide—it does **not** disable reasoning. If model
+capabilities cannot be discovered, setup uses that default and `/reasoning` leaves an
+existing setting unchanged. DeepSeek's `thinking` and `reasoning_effort` remain separate.
+Codex levels are model-dependent; an explicit saved level can become unsupported if the
+provider changes its model metadata.
+
+For example, DeepSeek settings:
 
 ```toml
 model = "deepseek-flash"

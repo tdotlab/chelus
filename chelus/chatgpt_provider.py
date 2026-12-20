@@ -112,7 +112,10 @@ def build_payload(s: Any, messages: list[dict], tools: list[dict], max_tokens: i
                               "strict": False, "parameters": fn.get("parameters", {"type": "object", "properties": {}})})
     if converted:
         payload["tools"] = [{"type": "namespace", "name": "chelus", "description": "Chelus local tools", "tools": converted}]
-    if s.thinking:
+    effort = getattr(s, "codex_reasoning_effort", None)
+    if effort and effort != "default":
+        payload["reasoning"] = {"effort": effort}
+    elif effort is None and s.thinking:  # compatibility with callers supplying legacy settings
         payload["reasoning"] = {"effort": s.reasoning_effort}
     return payload
 

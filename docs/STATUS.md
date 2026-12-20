@@ -38,6 +38,7 @@ These are field results on the owner's installed system, **not yet a clean-insta
 
 ## Implemented and covered by automated tests
 
+- Codex reasoning selection uses discovered model capabilities and a provider-default fallback; setup, persistence and outgoing payload are covered by local fakes. Reasoning selection has not been verified live on Termux or against the Codex service.
 - Telegram guest isolation and risky-tool refusal; skills, approval handling, review, and curation. Tests use mocked external services, including when run on the phone.
 - History persistence, compaction, request recovery, and turn leasing. Not every path has an independent live-model test.
 - Runtime telemetry footer and optional read-only ADB cache reader. Android sensor access varies by device; the sampler is started manually.

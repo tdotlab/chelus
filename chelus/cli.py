@@ -17,6 +17,7 @@ CHAT_HINT = "/help lists the commands, /new starts fresh, Ctrl-C cancels a reply
 CHAT_HELP = """Commands:
   /new            start a fresh conversation
   /model          select a model
+  /reasoning      show or change reasoning
   /learn [what]   turn something into a skill
   /memory         show what Chelus remembers
   /notes          the notes folder
@@ -158,6 +159,13 @@ def cmd_chat(s: Settings, args: argparse.Namespace) -> int:
                     _say(f"model: {s.model}", "dim")
                 else:
                     _say("[model selection cancelled]", "dim")
+                continue
+            if line == "/reasoning":
+                from . import setup_wizard
+                if setup_wizard.pick_reasoning_interactive(s.config_dir, discover_models=lambda: _discover_codex(s)) is not None:
+                    s = load_settings()
+                    agent.s = s
+                    _say("reasoning updated", "dim")
                 continue
             if line == "/approvals" or line.startswith("/approvals "):
                 print(approval.manage(store, line[len("/approvals"):]))
@@ -436,21 +444,23 @@ def cmd_setup(s: Settings, args: argparse.Namespace) -> int:
                                                stage_auth=lambda tokens: codex_auth.stage_tokens(s, tokens)) is not None else EXIT_CONFIG
 
 
-def cmd_model(s: Settings, args: argparse.Namespace) -> int:
-    from . import codex_auth, setup_wizard
+def _discover_codex(s):
+    from . import codex_auth
+    token = codex_auth.get_valid_access_token(s)
+    try:
+        return codex_auth.fetch_models(token)
+    except codex_auth.AuthError as exc:
+        if getattr(exc, "status", None) != 401:
+            raise
+        token = codex_auth.get_valid_access_token(s, stale_token=token)
+        return codex_auth.fetch_models(token)
 
-    def discover():
-        token = codex_auth.get_valid_access_token(s)
-        try:
-            return codex_auth.fetch_models(token)
-        except codex_auth.AuthError as exc:
-            if getattr(exc, "status", None) != 401:
-                raise
-            token = codex_auth.get_valid_access_token(s, stale_token=token)
-            return codex_auth.fetch_models(token)
+
+def cmd_model(s: Settings, args: argparse.Namespace) -> int:
+    from . import setup_wizard
 
     return EXIT_OK if setup_wizard.pick_model_interactive(
-        s.config_dir, discover_models=discover) is not None else EXIT_CONFIG
+        s.config_dir, discover_models=lambda: _discover_codex(s)) is not None else EXIT_CONFIG
 
 
 def build_parser() -> argparse.ArgumentParser:

@@ -66,6 +66,7 @@ class Settings:
     # DeepSeek's thinking switch; on the local profile, llama-server's (Qwen's enable_thinking).
     thinking: bool = False
     reasoning_effort: str = "high"  # DeepSeek's default; used only when thinking is enabled
+    codex_reasoning_effort: str = "default"  # default leaves the choice to the provider
     # Sampling temperature sent with each request; below 0 sends none (the provider's default).
     temperature: float = -1.0
     max_tokens: int = 2048
@@ -203,12 +204,16 @@ def load_settings() -> Settings:
         raise ConfigError(f"skill_approval in {path} must be \"ask\" or \"off\"")
     if s.provider not in ("deepseek", "openai", "chatgpt"):
         raise ConfigError(f"provider in {path} must be \"deepseek\", \"openai\" or \"chatgpt\"")
+    if s.provider == "chatgpt" and "codex_reasoning_effort" not in data and s.thinking:
+        s.codex_reasoning_effort = s.reasoning_effort
     if not s.api_key_file or Path(s.api_key_file).name != s.api_key_file:
         raise ConfigError(f"api_key_file in {path} must be a plain file name in {s.config_dir}")
     if not s.codex_auth_file or Path(s.codex_auth_file).name != s.codex_auth_file or s.codex_auth_file in ('.', '..'):
         raise ConfigError(f"codex_auth_file in {path} must be a plain file name in {s.config_dir}")
     if s.reasoning_effort not in ("low", "high", "max"):
         raise ConfigError(f"reasoning_effort in {path} must be \"low\", \"high\" or \"max\"")
+    if s.codex_reasoning_effort not in ("default", "none", "minimal", "low", "medium", "high", "xhigh", "max"):
+        raise ConfigError(f"invalid codex_reasoning_effort in {path}")
     if s.notes_dir.strip():
         # The notes folder is off limits to the file tools, so it must not swallow the
         # working directory or Chelus's own folders.

@@ -29,15 +29,21 @@ pub const EXIT_INTERRUPT: i32 = 130;
 
 const CHAT_HINT: &str = "/help lists commands, /model switches model, /new starts fresh, Ctrl-C cancels, Ctrl-D quits";
 const CHAT_HELP: &str = "Commands:
+  /status         show provider, channels, and capabilities
   /model          pick or switch model and reasoning level
+  /reasoning      change reasoning/thinking level
   /new            start a fresh conversation
+  /skills         list skills and pending changes
+  /pending        show changes waiting for approval
+  /undo NAME      undo the last change to a skill
   /learn [what]   turn something into a skill
-  /memory         show what Chelus remembers
-  /notes          the notes folder
+  /memory         show memory (or: /memory forget user|memory N)
+  /notes          the notes folder (/notes check, /note NAME)
+  /cron           scheduled jobs (/cron pause|resume|remove JOB)
   /approvals      manage tool grants (revoke ID, clear)
   /quit           exit (Ctrl-D works too)
 Ctrl-C cancels the current reply.
-More: chelus setup, chelus login --help, chelus skills --help";
+More: chelus setup, chelus status, chelus config --help, chelus login --help";
 
 #[derive(Parser)]
 #[command(name = "chelus", version = VERSION, about = "Chelus: a small agent that lives on this phone.")]
@@ -66,8 +72,39 @@ enum Commands {
         #[arg(required = true)]
         text: Vec<String>,
     },
-    /// Run the Telegram bot bridge (answers only the owner)
-    Telegram,
+    /// Run or configure the Telegram bot bridge (auto-sets up on TTY if needed)
+    Telegram {
+        /// Action: run (default), setup, or guests [list|add ID|remove ID]
+        #[arg(default_value = "run")]
+        action: String,
+        rest: Vec<String>,
+    },
+    /// Show active provider, auth, channels, and out-of-the-box capabilities
+    #[command(visible_alias = "doctor")]
+    Status,
+    /// Inspect or update config.toml settings: list, get, set, unset, path
+    Config {
+        #[arg(default_value = "list")]
+        action: String,
+        rest: Vec<String>,
+    },
+    /// Manage integration environment variables in ~/.config/chelus/env
+    Env {
+        #[arg(default_value = "list")]
+        action: String,
+        rest: Vec<String>,
+    },
+    /// Inspect or stop detached background shell jobs: list, log, kill
+    Jobs {
+        #[arg(default_value = "list")]
+        action: String,
+        job_id: Option<String>,
+    },
+    /// Show, locate, or reset Chelus's persona: show, path, reset
+    Persona {
+        #[arg(default_value = "show")]
+        action: String,
+    },
     /// List ordinary tool grants; revoke ID or clear
     Approvals {
         rest: Vec<String>,
@@ -116,10 +153,15 @@ enum Commands {
         check: bool,
         name: Vec<String>,
     },
-    /// Interactive setup wizard (ChatGPT sign-in, API key, model & reasoning)
-    Setup,
+    /// Interactive setup hub (provider, telegram, web, features, skills, env)
+    Setup {
+        /// Optional section: provider, telegram, web, features, skills, env, menu
+        section: Option<String>,
+    },
     /// Pick or switch the active model and reasoning effort
     Model,
+    /// Change reasoning/thinking level for the active model
+    Reasoning,
     /// Sign in with a ChatGPT account (Codex device-code OAuth; no API key needed)
     Login {
         /// Show current ChatGPT/Codex sign-in status
@@ -320,10 +362,47 @@ fn cmd_chat(s_in: &Settings, new: bool, session: Option<i64>) -> Result<i32, Con
             println!("{CHAT_HELP}");
             continue;
         }
+        if line == "/status" {
+            println!("{}", crate::manage::render_status(&s));
+            continue;
+        }
+        if line == "/skills" {
+            let _ = cmd_skills(&s, "list", None);
+            continue;
+        }
+        if line == "/pending" {
+            let _ = cmd_skills(&s, "pending", None);
+            continue;
+        }
+        if let Some(target) = line.strip_prefix("/undo ") {
+            let _ = cmd_skills(&s, "undo", Some(target.trim()));
+            continue;
+        }
+        if line == "/cron" || line.starts_with("/cron ") {
+            let parts: Vec<String> = line["/cron".len()..]
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            let act = parts.first().map(String::as_str).unwrap_or("list");
+            let rest = if parts.len() > 1 { &parts[1..] } else { &[] };
+            if matches!(act, "list" | "pause" | "resume" | "remove" | "runs") {
+                let _ = cmd_cron(&s, act, None, None, None, false, false, rest);
+            } else {
+                println!("usage: /cron [list | pause|resume|remove JOB | runs [JOB]]");
+            }
+            continue;
+        }
         if line == "/model" {
             match crate::setup::pick_model_interactive(&s) {
                 Ok(updated) => s = updated,
                 Err(e) => eprintln!("{}", term::paint(term::stderr_is_tty(), &format!("[model] {e}"), &["red"])),
+            }
+            continue;
+        }
+        if line == "/reasoning" {
+            match crate::setup::pick_reasoning_interactive(&s) {
+                Ok(updated) => s = updated,
+                Err(e) => eprintln!("{}", term::paint(term::stderr_is_tty(), &format!("[reasoning] {e}"), &["red"])),
             }
             continue;
         }
@@ -334,6 +413,18 @@ fn cmd_chat(s_in: &Settings, new: bool, session: Option<i64>) -> Result<i32, Con
         }
         if line == "/memory" {
             println!("{}", memory::owner_view(&s));
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("/memory ") {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            if parts.len() == 3 && parts[0] == "forget" {
+                match memory::forget(&s, parts[1], parts[2]) {
+                    Ok(m) => println!("{m}"),
+                    Err(e) => eprintln!("[memory] {e}"),
+                }
+            } else {
+                println!("usage: /memory  or  /memory forget user|memory N");
+            }
             continue;
         }
         if line == "/notes" || line.starts_with("/notes ") || line.starts_with("/note ") {
@@ -661,6 +752,19 @@ fn cmd_skills(s: &Settings, action: &str, name: Option<&str>) -> Result<i32, Con
             println!("{}", curator::run_now(s, &store));
             Ok(())
         }
+        "install-starters" => {
+            let (installed, skipped) = crate::manage::install_starter_skills(s)
+                .map_err(|e| skills::SkillError(e.0))?;
+            if !installed.is_empty() {
+                println!("Installed starter skills: {}", installed.join(", "));
+            } else {
+                println!("All starter skills are already installed.");
+            }
+            if !skipped.is_empty() {
+                println!("Already present (kept untouched): {}", skipped.join(", "));
+            }
+            Ok(())
+        }
         _ => Err(skills::SkillError(format!("unknown skills action '{action}'"))),
     })();
     if let Err(e) = res {
@@ -760,7 +864,12 @@ fn cmd_cron(
             if rest.len() != 1 {
                 return Err(cron::CronError("usage: chelus cron run JOB".to_string()));
             }
-            let key = load_api_key(s).map_err(|e| cron::CronError(e.0))?;
+            let job = cron::resolve(&store, &rest[0])?;
+            let key = if job.no_agent {
+                String::new()
+            } else {
+                load_api_key(s).map_err(|e| cron::CronError(e.0))?
+            };
             let client = ProviderClient::new(s.request_timeout);
             let mut runner = cron::Runner {
                 s,
@@ -795,11 +904,16 @@ fn cmd_cron(
 
 pub fn run() -> i32 {
     let cli = Cli::parse();
+    let is_setup = matches!(cli.command, Some(Commands::Setup { .. }));
     let s = match load_settings() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[config] {e}");
-            return EXIT_CONFIG;
+            if is_setup {
+                Settings::default()
+            } else {
+                eprintln!("[config] {e}");
+                return EXIT_CONFIG;
+            }
         }
     };
     load_env_file(&s.config_dir);
@@ -809,7 +923,34 @@ pub fn run() -> i32 {
         Commands::Ask { new, session, allow_risky, text } => {
             cmd_ask(&s, new, session, allow_risky, text)
         }
-        Commands::Telegram => crate::telegram::run(&s),
+        Commands::Telegram { action, rest } => cmd_telegram(&s, &action, &rest),
+        Commands::Status => {
+            println!("{}", crate::manage::render_status(&s));
+            Ok(EXIT_OK)
+        }
+        Commands::Config { action, rest } => cmd_config(&s, &action, &rest),
+        Commands::Env { action, rest } => cmd_env(&s, &action, &rest),
+        Commands::Jobs { action, job_id } => {
+            crate::manage::jobs_cli(&s, &action, job_id.as_deref()).map(|out| {
+                println!("{out}");
+                EXIT_OK
+            })
+        }
+        Commands::Persona { action } => match action.as_str() {
+            "path" => {
+                println!("{}", crate::manage::persona_path_for(&s).display());
+                Ok(EXIT_OK)
+            }
+            "reset" => crate::manage::persona_reset(&s).map(|msg| {
+                println!("{msg}");
+                EXIT_OK
+            }),
+            "show" => {
+                println!("{}", crate::manage::persona_show(&s));
+                Ok(EXIT_OK)
+            }
+            other => Err(ConfigError(format!("unknown persona action '{other}'"))),
+        },
         Commands::Approvals { rest } => {
             Store::open(&s.db_path())
                 .map(|st| {
@@ -865,14 +1006,19 @@ pub fn run() -> i32 {
         Commands::Notes { check, name } => {
             let out = if check {
                 notes::owner_command(&s, "/notes", "check")
+            } else if name.is_empty() {
+                notes::owner_command(&s, "/notes", "")
             } else {
                 notes::owner_command(&s, "/note", &name.join(" "))
             };
             println!("{out}");
             Ok(EXIT_OK)
         }
-        Commands::Setup => crate::setup::run_wizard(&s).map(|_| EXIT_OK),
+        Commands::Setup { section } => {
+            crate::manage::run_setup_hub(&s, section.as_deref()).map(|_| EXIT_OK)
+        }
         Commands::Model => crate::setup::pick_model_interactive(&s).map(|_| EXIT_OK),
+        Commands::Reasoning => crate::setup::pick_reasoning_interactive(&s).map(|_| EXIT_OK),
         Commands::Login {
             status,
             import,
@@ -916,7 +1062,12 @@ fn cmd_login(
     use crate::codex_auth;
     if logout {
         match codex_auth::remove_tokens(s) {
-            Ok(true) => println!("Signed out: removed {}", codex_auth::auth_path(s).display()),
+            Ok(true) => {
+                println!("Signed out: removed {}", codex_auth::auth_path(s).display());
+                if s.is_codex() {
+                    println!("Note: config.toml still has provider = \"{}\"; run `chelus setup` to switch providers.", s.provider);
+                }
+            }
             Ok(false) => println!("Not signed in (no token file found)."),
             Err(e) => {
                 eprintln!("[login] {e}");
@@ -926,6 +1077,13 @@ fn cmd_login(
         return Ok(EXIT_OK);
     }
     if status {
+        if std::env::var("CHELUS_CODEX_ACCESS_TOKEN")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+        {
+            println!("ChatGPT/Codex auth: using CHELUS_CODEX_ACCESS_TOKEN from environment.");
+            return Ok(EXIT_OK);
+        }
         match codex_auth::load_tokens(s) {
             Ok(Some(tok)) => {
                 println!(
@@ -933,6 +1091,9 @@ fn cmd_login(
                     codex_auth::auth_path(s).display(),
                     codex_auth::token_summary(&tok)
                 );
+                if !s.is_codex() {
+                    println!("  (active provider in config.toml is currently {:?})", s.provider);
+                }
                 return Ok(EXIT_OK);
             }
             Ok(None) => {
@@ -1034,4 +1195,174 @@ fn cmd_login(
         );
     }
     Ok(EXIT_OK)
+}
+
+fn cmd_telegram(s_in: &Settings, action: &str, rest: &[String]) -> Result<i32, ConfigError> {
+    match action {
+        "setup" => {
+            crate::manage::setup_telegram(s_in)?;
+            Ok(EXIT_OK)
+        }
+        "guests" => {
+            let sub = rest.first().map(String::as_str).unwrap_or("list");
+            match sub {
+                "list" => {
+                    let guests = crate::manage::telegram_guests_list(&s_in.config_dir);
+                    if guests.is_empty() {
+                        println!("No Telegram guests configured.");
+                    } else {
+                        for g in guests {
+                            println!("{g}");
+                        }
+                    }
+                    Ok(EXIT_OK)
+                }
+                "add" if rest.len() == 2 => {
+                    let guests = crate::manage::telegram_guests_add(&s_in.config_dir, &rest[1])?;
+                    let joined = guests
+                        .iter()
+                        .map(i64::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    println!("Telegram guests: {joined}");
+                    Ok(EXIT_OK)
+                }
+                "remove" if rest.len() == 2 => {
+                    let (removed, _) =
+                        crate::manage::telegram_guests_remove(&s_in.config_dir, &rest[1])?;
+                    if removed {
+                        println!("Removed {}.", rest[1]);
+                    } else {
+                        println!("Guest {} was not in the list.", rest[1]);
+                    }
+                    Ok(EXIT_OK)
+                }
+                _ => {
+                    eprintln!("usage: chelus telegram guests [list | add USER_ID | remove USER_ID]");
+                    Ok(EXIT_CONFIG)
+                }
+            }
+        }
+        "run" => {
+            let mut s = s_in.clone();
+            if std::io::IsTerminal::is_terminal(&io::stdin())
+                && std::io::IsTerminal::is_terminal(&io::stdout())
+            {
+                let (tok_ok, id_ok) = crate::manage::telegram_is_configured(&s.config_dir);
+                if !(tok_ok && id_ok) {
+                    println!("Telegram isn't configured yet — let's set it up now.");
+                    crate::manage::setup_telegram(&s)?;
+                }
+                if load_api_key(&s).is_err() {
+                    println!("Model provider isn't configured yet — let's set it up now.");
+                    s = crate::setup::run_wizard(&s)?;
+                }
+            }
+            crate::telegram::run(&s)
+        }
+        other => Err(ConfigError(format!(
+            "unknown telegram action '{other}' (expected run, setup, or guests)"
+        ))),
+    }
+}
+
+fn cmd_config(s: &Settings, action: &str, rest: &[String]) -> Result<i32, ConfigError> {
+    match action {
+        "path" => {
+            println!("{}", s.config_dir.join("config.toml").display());
+            Ok(EXIT_OK)
+        }
+        "list" => {
+            println!("{}", crate::manage::config_list(s));
+            Ok(EXIT_OK)
+        }
+        "get" => {
+            if rest.len() != 1 {
+                eprintln!("usage: chelus config get KEY");
+                return Ok(EXIT_CONFIG);
+            }
+            println!("{}", crate::manage::config_get(s, &rest[0])?);
+            Ok(EXIT_OK)
+        }
+        "set" => {
+            if rest.len() < 2 {
+                eprintln!("usage: chelus config set KEY VALUE");
+                return Ok(EXIT_CONFIG);
+            }
+            let val = rest[1..].join(" ");
+            let updated = crate::manage::config_set(s, &rest[0], &val)?;
+            println!("{} = {}", rest[0], crate::manage::config_get(&updated, &rest[0])?);
+            Ok(EXIT_OK)
+        }
+        "unset" => {
+            if rest.len() != 1 {
+                eprintln!("usage: chelus config unset KEY");
+                return Ok(EXIT_CONFIG);
+            }
+            let updated = crate::manage::config_unset(s, &rest[0])?;
+            println!(
+                "{} reset to default ({})",
+                rest[0],
+                crate::manage::config_get(&updated, &rest[0])?
+            );
+            Ok(EXIT_OK)
+        }
+        other => Err(ConfigError(format!("unknown config action '{other}'"))),
+    }
+}
+
+fn cmd_env(s: &Settings, action: &str, rest: &[String]) -> Result<i32, ConfigError> {
+    match action {
+        "path" => {
+            println!("{}", crate::manage::env_path(&s.config_dir).display());
+            Ok(EXIT_OK)
+        }
+        "list" => {
+            let keys = crate::manage::env_list(&s.config_dir);
+            if keys.is_empty() {
+                println!(
+                    "No variables saved in {}.",
+                    crate::manage::env_path(&s.config_dir).display()
+                );
+            } else {
+                for k in keys {
+                    println!("{k}");
+                }
+            }
+            Ok(EXIT_OK)
+        }
+        "set" => {
+            if rest.is_empty() {
+                eprintln!("usage: chelus env set KEY [VALUE]");
+                return Ok(EXIT_CONFIG);
+            }
+            let key = &rest[0];
+            let val = if rest.len() >= 2 {
+                rest[1..].join(" ")
+            } else if std::io::IsTerminal::is_terminal(&io::stdin())
+                && std::io::IsTerminal::is_terminal(&io::stdout())
+            {
+                crate::setup::prompt_secret(term::stdout_is_tty(), &format!("Value for {key} (hidden)"))?
+            } else {
+                eprintln!("usage: chelus env set KEY VALUE");
+                return Ok(EXIT_CONFIG);
+            };
+            let path = crate::manage::env_set(&s.config_dir, key, &val)?;
+            println!("Saved {key} in {} (0600).", path.display());
+            Ok(EXIT_OK)
+        }
+        "unset" => {
+            if rest.len() != 1 {
+                eprintln!("usage: chelus env unset KEY");
+                return Ok(EXIT_CONFIG);
+            }
+            if crate::manage::env_unset(&s.config_dir, &rest[0])? {
+                println!("Removed {}.", rest[0]);
+            } else {
+                println!("{} was not set.", rest[0]);
+            }
+            Ok(EXIT_OK)
+        }
+        other => Err(ConfigError(format!("unknown env action '{other}'"))),
+    }
 }

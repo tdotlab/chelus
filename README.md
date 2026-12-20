@@ -46,21 +46,32 @@ Alternatively, set `DEEPSEEK_API_KEY` in the environment; it takes precedence ov
 ## Terminal usage
 
 ```sh
-chelus                          # chat; resume the latest conversation
+chelus                          # chat; runs first-run setup if unconfigured
+chelus setup                    # interactive setup hub (provider, telegram, web, features, skills, env)
+chelus setup telegram           # configure Telegram bot token, owner ID, and guests
+chelus setup web                # enable/disable web tools or set optional Brave Search key
+chelus status                   # show active provider, auth, channels, and capabilities (alias: doctor)
+chelus model                    # switch model interactively
+chelus reasoning                # change reasoning/thinking level interactively
+chelus login [--status|--import|--logout]  # ChatGPT/Codex OAuth sign-in
+chelus config [list|get|set|unset|path]    # inspect or edit config.toml safely
+chelus env [list|set|unset|path]           # manage ~/.config/chelus/env integration keys
+chelus jobs [list|log|kill]                # inspect or stop detached background shell jobs
+chelus persona [show|path|reset]           # inspect or reset Chelus's persona
 chelus chat --new               # start a new conversation
 chelus chat --session 3         # resume a particular conversation
 chelus ask "how's the battery?" # one response, then exit
 chelus sessions                 # list conversations
 chelus show 3                   # inspect a conversation
 chelus usage                    # token and cache-hit totals
-chelus skills                   # list saved skills
+chelus skills                   # list saved skills (`chelus skills install-starters` installs built-ins)
 chelus skills --help            # skill management commands
 chelus memory                   # show persistent memory
 chelus memory forget user 2     # forget entry 2 in the user profile
-chelus telegram                 # start the Telegram bridge
+chelus telegram                 # start the Telegram bridge (auto-sets up interactively if needed)
 ```
 
-In terminal chat, use `/new`, `/learn [what]`, `/memory`, `/help`, or `/quit`. Ctrl-C cancels a reply; at the prompt, it exits. If DeepSeek has an outage, Chelus retries with a countdown.
+In terminal chat, use `/status`, `/model`, `/reasoning`, `/new`, `/skills`, `/pending`, `/undo NAME`, `/learn [what]`, `/memory`, `/notes`, `/cron`, `/approvals`, `/help`, or `/quit`. Ctrl-C cancels a reply; at the prompt, it exits. If the model API has an outage, Chelus retries with a countdown.
 
 Exit codes: `0` success, `1` model/API error, `2` configuration error, `130` interrupted.
 
@@ -69,17 +80,10 @@ Exit codes: `0` success, `1` model/API error, `2` configuration error, `130` int
 Chelus polls Telegram over HTTPS. It needs no public IP address or open ports.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) and find your numeric Telegram user ID (for example, with @userinfobot).
-2. Save the bot token and your user ID on the phone:
+2. Run `chelus telegram` (or `chelus setup telegram` / `chelus telegram setup`): if Telegram isn't configured yet, Chelus prompts you interactively for the bot token and your numeric user ID, saves them with `0600` permissions in `~/.config/chelus/`, and starts the bridge.
+3. Manage optional guest user IDs anytime with `chelus telegram guests [list | add USER_ID | remove USER_ID]`.
 
-   ```sh
-   read -rs TG  # paste the bot token, then press Enter
-   (umask 077; printf '%s' "$TG" > ~/.config/chelus/telegram.token); unset TG
-   printf '%s' 123456789 > ~/.config/chelus/telegram_user_id  # replace with your user ID
-   ```
-
-3. Start it with `chelus telegram`.
-
-The bot accepts private messages from the configured owner. For guest access, put additional numeric user IDs in `~/.config/chelus/telegram_guests`, one per line, and restart the bridge. Guests have separate conversations, cannot access skills or memory, and cannot run risky tools. Guest requests still use your DeepSeek account.
+The bot accepts private messages from the configured owner. Guests (added via `chelus telegram guests add ID` or `~/.config/chelus/telegram_guests`) have separate conversations, cannot access skills or memory, and cannot run risky tools. Guest requests still use your configured model account.
 
 Useful Telegram commands include `/new`, `/learn`, `/skills`, `/pending`, `/undo NAME`, `/memory`, `/stop`, and `/help`. The bridge registers them with Telegram when it starts, so typing `/` or tapping the Menu button lists them; guests see only the commands they can use. Risky actions require an approval card; unanswered requests are denied after three minutes. If the API stays unavailable, `/stop` cancels the retry countdown.
 

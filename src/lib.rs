@@ -9,6 +9,7 @@ pub mod curator;
 pub mod fs_util;
 pub mod guardrails;
 pub mod learn;
+pub mod manage;
 pub mod memory;
 pub mod notes;
 pub mod personas;

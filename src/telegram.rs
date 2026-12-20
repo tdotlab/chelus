@@ -114,11 +114,11 @@ pub fn load_telegram_config(s: &Settings) -> Result<(String, i64), ConfigError> 
     let token_path = s.config_dir.join("telegram.token");
     let id_path = s.config_dir.join("telegram_user_id");
     let token = fs::read_to_string(&token_path)
-        .map_err(|_| ConfigError(format!("no Telegram bot token. Put it in {} (chmod 600).", token_path.display())))?
+        .map_err(|_| ConfigError(format!("no Telegram bot token. Run `chelus setup telegram` (or put it in {}, chmod 600).", token_path.display())))?
         .trim()
         .to_string();
     let raw_id = fs::read_to_string(&id_path)
-        .map_err(|_| ConfigError(format!("no owner user ID. Put your numeric Telegram user ID in {}.", id_path.display())))?
+        .map_err(|_| ConfigError(format!("no owner user ID. Run `chelus setup telegram` (or put your numeric Telegram user ID in {}).", id_path.display())))?
         .trim()
         .to_string();
     if token.is_empty() || !token.contains(':') {

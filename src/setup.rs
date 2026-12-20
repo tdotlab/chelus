@@ -474,7 +474,8 @@ fn pick_deepseek_model_and_effort(s: &Settings) -> Result<(String, bool, String)
     let cols = term::columns(tty);
     println!("{}", term::paint(tty, "Choose a DeepSeek model:", &["bold"]));
     let options = [
-        ("deepseek-chat", "Fast everyday model"),
+        ("deepseek-flash", "Default fast model"),
+        ("deepseek-chat", "Standard everyday model"),
         ("deepseek-reasoner", "Deep thinking / reasoning model"),
     ];
     let mut def = 1usize;
@@ -491,14 +492,15 @@ fn pick_deepseek_model_and_effort(s: &Settings) -> Result<(String, bool, String)
     }
     println!(
         "  {}) {}",
-        term::paint(tty, "3", &["cyan"]),
+        term::paint(tty, "4", &["cyan"]),
         term::paint(tty, "Enter a custom model name", &["dim"])
     );
     println!();
-    let c = prompt_choice(tty, "Choose model", 3, def)?;
+    let c = prompt_choice(tty, "Choose model", 4, def)?;
     let model = match c {
-        1 => "deepseek-chat".to_string(),
-        2 => "deepseek-reasoner".to_string(),
+        1 => "deepseek-flash".to_string(),
+        2 => "deepseek-chat".to_string(),
+        3 => "deepseek-reasoner".to_string(),
         _ => loop {
             let m = prompt_line(tty, "Model name", None)?;
             if !m.is_empty() {
@@ -558,6 +560,59 @@ pub fn pick_model_interactive(s: &Settings) -> Result<Settings, ConfigError> {
             ],
             &[],
         )?;
+    }
+    let updated = load_settings()?;
+    print_ready_summary(&updated, None);
+    Ok(updated)
+}
+
+pub fn pick_reasoning_interactive(s: &Settings) -> Result<Settings, ConfigError> {
+    let tty = term::stdout_is_tty();
+    let cols = term::columns(tty);
+    if s.is_codex() {
+        let efforts = default_codex_efforts();
+        let default_eff = if s.thinking {
+            s.reasoning_effort.as_str()
+        } else {
+            "medium"
+        };
+        let (thinking, effort) = pick_effort_from_list(tty, cols, &efforts, default_eff)?;
+        write_config_updates(
+            s,
+            &[
+                ("thinking", toml::Value::Boolean(thinking)),
+                ("reasoning_effort", toml::Value::String(effort)),
+            ],
+            &[],
+        )?;
+    } else if s.provider == "deepseek" {
+        let ds_efforts = vec![
+            ("low".to_string(), "Light reasoning".to_string()),
+            ("high".to_string(), "Deep reasoning".to_string()),
+            ("max".to_string(), "Maximum reasoning".to_string()),
+        ];
+        let default_eff = if s.thinking {
+            s.reasoning_effort.as_str()
+        } else {
+            "high"
+        };
+        let (thinking, effort) = pick_effort_from_list(tty, cols, &ds_efforts, default_eff)?;
+        write_config_updates(
+            s,
+            &[
+                ("thinking", toml::Value::Boolean(thinking)),
+                ("reasoning_effort", toml::Value::String(effort)),
+            ],
+            &[],
+        )?;
+    } else {
+        let ans = prompt_line(
+            tty,
+            "Enable thinking/reasoning? (y/n)",
+            Some(if s.thinking { "y" } else { "n" }),
+        )?;
+        let thinking = matches!(ans.to_ascii_lowercase().as_str(), "y" | "yes" | "1" | "true");
+        write_config_updates(s, &[("thinking", toml::Value::Boolean(thinking))], &[])?;
     }
     let updated = load_settings()?;
     print_ready_summary(&updated, None);
@@ -737,7 +792,15 @@ pub fn run_wizard(s: &Settings) -> Result<Settings, ConfigError> {
                     "openai/gpt-4.1-mini",
                 ),
                 _ => {
-                    let u = prompt_line(tty, "Base URL (e.g. https://api.example.com/v1)", None)?;
+                    let u = loop {
+                        let cand = prompt_line(tty, "Base URL (e.g. https://api.example.com/v1)", None)?;
+                        if let Ok(parsed) = url::Url::parse(&cand) {
+                            if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
+                                break cand;
+                            }
+                        }
+                        eprintln!("  Please enter a valid http:// or https:// URL.");
+                    };
                     (u, "OPENAI_API_KEY", "openai.key", "")
                 }
             };
@@ -787,7 +850,7 @@ pub fn run_wizard(s: &Settings) -> Result<Settings, ConfigError> {
                     ("model", toml::Value::String(model)),
                     ("thinking", toml::Value::Boolean(thinking)),
                 ],
-                &[],
+                &["api_key_env", "api_key_file"],
             )?;
         }
     }

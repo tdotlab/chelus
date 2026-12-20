@@ -120,7 +120,7 @@ def _post(url, body, form=False, timeout=30):
         raise AuthError('untrusted auth endpoint')
     data = (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
     content_type = 'application/x-www-form-urlencoded' if form else 'application/json'
-    req = urllib.request.Request(url, data=data, headers={'Content-Type': content_type, 'Accept': 'application/json'})
+    req = urllib.request.Request(url, data=data, headers={'Content-Type': content_type, 'Accept': 'application/json', 'User-Agent': 'Chelus/1.0'})
     try:
         opener = urllib.request.build_opener(
             _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context())

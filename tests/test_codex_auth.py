@@ -102,6 +102,21 @@ class CodexAuthTests(unittest.TestCase):
             self.assertEqual(shown, [device])
             save.assert_called_once()
 
+    def test_auth_transport_identifies_application(self):
+        import io
+        from unittest.mock import patch
+        from chelus import codex_auth as auth
+        class Response(io.BytesIO):
+            status = 200
+        class Opener:
+            def open(self, request, timeout):
+                self.request = request
+                return Response(b'{}')
+        opener = Opener()
+        with patch.object(auth.urllib.request, 'build_opener', return_value=opener):
+            auth._post('https://auth.openai.com/api/accounts/deviceauth/usercode', {})
+        self.assertEqual(opener.request.get_header('User-agent'), 'Chelus/1.0')
+
     def test_transport_rejects_plain_http_before_sending_secrets(self):
         from chelus import codex_auth as auth
         from unittest.mock import patch

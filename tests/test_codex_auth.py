@@ -164,6 +164,52 @@ class CodexAuthTests(unittest.TestCase):
             with self.assertRaisesRegex(auth.AuthError, 'size limit'):
                 auth._post('https://auth.openai.com/oauth/token', {})
 
+    def test_ish_pending_poll_waits_without_time_sleep(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from chelus import codex_auth as auth
+        import select
+        import sys
+        device = auth.DeviceCode('https://example.test', 'CODE', 'id', 1)
+        responses = [(403, {}), (200, {'authorization_code': 'code', 'code_verifier': 'verifier'})]
+        with patch.object(sys, 'platform', 'linux'), \
+             patch.object(auth.os, 'uname', return_value=SimpleNamespace(release='4.20.69-ish'), create=True), \
+             patch.object(auth, '_post', side_effect=responses) as post, \
+             patch.object(auth.time, 'sleep', side_effect=AssertionError('unsafe iSH sleep')), \
+             patch.object(select, 'select', return_value=([], [], [])) as wait:
+            result = auth.poll_device_code('https://example.test', device, 10)
+        self.assertEqual(result, ('code', 'verifier'))
+        self.assertEqual(post.call_count, 2)
+        wait.assert_called_once_with([], [], [], 1)
+
+    def test_pending_poll_uses_normal_sleep_off_ish(self):
+        from unittest.mock import patch
+        from chelus import codex_auth as auth
+        device = auth.DeviceCode('https://example.test', 'CODE', 'id', 1)
+        responses = [(404, {}), (200, {'authorization_code': 'code', 'code_verifier': 'verifier'})]
+        with patch.object(auth.sys, 'platform', 'win32'), \
+             patch.object(auth, '_post', side_effect=responses), \
+             patch.object(auth.time, 'sleep') as wait, \
+             patch.object(auth.select, 'select', side_effect=AssertionError('unexpected select')):
+            result = auth.poll_device_code('https://example.test', device, 10)
+        self.assertEqual(result, ('code', 'verifier'))
+        wait.assert_called_once_with(1)
+
+    def test_ish_pending_poll_respects_deadline(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from chelus import codex_auth as auth
+        device = auth.DeviceCode('https://example.test', 'CODE', 'id', 5)
+        with patch.object(auth.sys, 'platform', 'linux'), \
+             patch.object(auth.os, 'uname', return_value=SimpleNamespace(release='4.20.69-ish'), create=True), \
+             patch.object(auth, '_post', return_value=(403, {})) as post, \
+             patch.object(auth.time, 'monotonic', side_effect=[0, 0, 0, 0, 2]), \
+             patch.object(auth.select, 'select') as wait:
+            with self.assertRaisesRegex(auth.AuthError, 'timed out'):
+                auth.poll_device_code('https://example.test', device, 1)
+        self.assertEqual(post.call_count, 1)
+        wait.assert_called_once_with([], [], [], 1)
+
     def test_device_flow_protocol(self):
         from chelus import codex_auth as auth
         from unittest.mock import patch

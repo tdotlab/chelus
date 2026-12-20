@@ -5,7 +5,9 @@ import json
 import math
 from contextlib import contextmanager
 import os
+import select
 import ssl
+import sys
 import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
@@ -199,7 +201,12 @@ def poll_device_code(issuer, device, max_wait_s=900):
             return _required(obj, 'authorization_code'), _required(obj, 'code_verifier')
         if status not in (403, 404):
             raise AuthError('device-code polling failed with HTTP %s' % status)
-        time.sleep(min(max(1, min(30, device.interval)), max(0, deadline - time.monotonic())))
+        delay = min(max(1, min(30, device.interval)), max(0, deadline - time.monotonic()))
+        if sys.platform == 'linux' and os.uname().release.endswith('-ish'):
+            # iSH's Linux emulation can terminate Python on time.sleep's syscall.
+            select.select([], [], [], delay)
+        else:
+            time.sleep(delay)
 
 
 def exchange_authorization_code(issuer, client_id, code, code_verifier):

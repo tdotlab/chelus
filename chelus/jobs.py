@@ -437,5 +437,31 @@ def _stop(child: subprocess.Popen) -> None:
         pass
 
 
+def _install_ish_sleep_if_needed() -> None:
+    # Standalone worker (`python3 -I chelus/jobs.py`) bypasses chelus/__init__.py.
+    if sys.platform != "linux" or not hasattr(os, "uname"):
+        return
+    if not os.uname().release.endswith("-ish"):
+        return
+    import math
+    import select
+
+    def _ish_sleep(seconds: float) -> None:
+        delay = float(seconds)
+        if math.isnan(delay) or delay < 0.0:
+            raise ValueError("sleep length must be non-negative")
+        if delay == 0.0:
+            return
+        deadline = time.monotonic() + delay
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return
+            select.select([], [], [], remaining)
+
+    time.sleep = _ish_sleep
+
+
 if __name__ == "__main__":
+    _install_ish_sleep_if_needed()
     _work(Path(sys.argv[1]), sys.argv[2])

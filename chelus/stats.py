@@ -54,7 +54,7 @@ class StatsPreferences:
                 self.values[key] = value
         except FileNotFoundError:
             self.values = {}
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             self.values = {}
             self.error = f"Preferences unavailable ({type(e).__name__}); using default on."
 

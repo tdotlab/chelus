@@ -6,5 +6,11 @@ termux-wake-lock
 pgrep -f "chelus telegram" >/dev/null && exit 0
 log="$HOME/.local/share/chelus/telegram.log"
 mkdir -p "$(dirname "$log")"
-cd "$HOME/chelus" || exit 1
-nohup setsid ./chelus.sh telegram >> "$log" 2>&1 < /dev/null &
+bin="$(command -v chelus || true)"
+if [ -z "$bin" ]; then
+    for candidate in "${PREFIX:-/data/data/com.termux/files/usr}/bin/chelus" "$HOME/.local/bin/chelus"; do
+        if [ -x "$candidate" ]; then bin="$candidate"; break; fi
+    done
+fi
+[ -n "$bin" ] || exit 1
+nohup setsid "$bin" telegram >> "$log" 2>&1 < /dev/null &

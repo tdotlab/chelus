@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Repository reorganization:** Promoted the Rust implementation to the flagship **Chelus** at the repository root (`src/`, `Cargo.toml`, `tests/*.rs`, `install.sh` now defaults to `main`). Moved the finished, dependency-free Python 3.11+ edition into [`legacy/`](legacy/README.md) as **Chelus Legacy** (frozen, not maintained in feature-parity lockstep).
+- **Setup & CLI overhaul (Rust & Legacy):** Added `chelus setup [provider|telegram|web|features|skills|env]`, `chelus status`/`doctor`, `chelus login [--status|--import|--logout]`, `chelus reasoning`, `chelus config`, `chelus env`, `chelus jobs`, `chelus persona`, `chelus skills install-starters`, `chelus telegram [run|setup|guests]` with interactive TTY auto-setup, and extra chat `/` commands. Rust compiles all 4 starter skills straight into the binary.
+- **ChatGPT/Codex OAuth sign-in (Rust & Legacy):** Native device-code OAuth login, token refresh, live model picker, and model-aware reasoning controls.
+- **iSH compatibility (Legacy):** Added global `time.sleep` `SIGSYS` workaround (`legacy/chelus/_ish.py`) and Python 3.11 `RecursionError` fix in `legacy/chelus/stats.py`.
+- **Documentation suite:** Added [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CAPABILITIES.md](docs/CAPABILITIES.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [legacy/README.md](legacy/README.md); updated [README.md](README.md), [docs/STATUS.md](docs/STATUS.md), and [AGENTS.md](AGENTS.md).
 - **Local profile (experimental):** `profile = "local"` runs Chelus against a small model on the phone through `llama-server`: five tools with short schemas, a short prompt (`persona-local.md`), llama-server's thinking switch and a temperature, no key, and no skills, memory, notes, web, scheduling or background reviews. `/learn` says it needs the full profile. See [docs/LOCAL.md](docs/LOCAL.md).
 - **Bench:** `local-*` scenarios (three held out from tuning), the `local-phone` profile and an `args_regex` check.
 

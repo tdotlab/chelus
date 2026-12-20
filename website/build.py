@@ -24,7 +24,10 @@ def normalize_base(value: str) -> str:
 
 def settings_table() -> str:
     """Read public config defaults without importing Chelus or touching user data."""
-    tree = ast.parse((ROOT.parent / 'chelus/config.py').read_text(encoding='utf-8'))
+    cfg = ROOT.parent / 'legacy/chelus/config.py'
+    if not cfg.is_file():
+        cfg = ROOT.parent / 'chelus/config.py'
+    tree = ast.parse(cfg.read_text(encoding='utf-8'))
     settings = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Settings')
     rows = []
     for node in settings.body:

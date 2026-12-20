@@ -7,7 +7,8 @@ from pathlib import Path
 
 from chelus import skill_guard, skills
 
-ROOT = Path(__file__).resolve().parent.parent / "skills"
+_LEGACY_SKILLS = Path(__file__).resolve().parent.parent / "skills"
+ROOT = _LEGACY_SKILLS if _LEGACY_SKILLS.is_dir() else Path(__file__).resolve().parents[2] / "skills"
 
 
 class StarterSkillTests(unittest.TestCase):

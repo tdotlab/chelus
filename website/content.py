@@ -157,7 +157,7 @@ PAGES = {
 <p><code>reasoning_effort</code> accepts <code>low</code>, <code>high</code>, or <code>max</code> and is sent only when thinking is enabled. <code>skill_approval</code> defaults to <code>ask</code>; <code>off</code> applies skill writes directly.</p>
 <p><code>workdir</code> is the starting folder for file tools and shell commands, and the guest file-access boundary. It defaults to your home directory; set an absolute path in <code>config.toml</code> to choose another folder.</p>
 <h2 id="defaults">Defaults from the source</h2>
-<p>This table is generated from the checked-in <a href="https://github.com/ClankClub/chelus/blob/main/chelus/config.py">Settings class</a> when the site builds.</p>
+<p>This table is generated from the checked-in <a href="https://github.com/ClankClub/chelus/blob/main/legacy/chelus/config.py">Settings class</a> when the site builds.</p>
 {{settings}}
 <h2 id="files">Where things live</h2>
 <div class="table-scroll"><table><thead><tr><th>Location</th><th>Contents</th></tr></thead><tbody><tr><td><code>~/.config/chelus/</code></td><td>Credentials, optional config.toml, and persona.md.</td></tr><tr><td><code>~/.local/share/chelus/</code></td><td>Conversation storage, memory, skills, and job state.</td></tr><tr><td><code>~/.local/share/chelus/notes/</code></td><td>The notes folder, unless <code>notes_dir</code> points elsewhere.</td></tr><tr><td><code>~/.cache/chelus/</code></td><td>Temporary cached output, spill files and the notes search index. Safe to delete.</td></tr></tbody></table></div>

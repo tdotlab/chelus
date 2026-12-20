@@ -650,8 +650,11 @@ def setup_env(config_dir: Path, *, input_stream=None, output_stream=None, secret
 # ---- Starter skills installer ----
 
 def starter_skills_source() -> Path | None:
-    candidate = Path(__file__).resolve().parent.parent / "skills"
-    return candidate if candidate.is_dir() else None
+    base = Path(__file__).resolve().parent.parent
+    for candidate in (base / "skills", base.parent / "skills"):
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
 def list_starter_skills() -> list[tuple[str, Path]]:

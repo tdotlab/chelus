@@ -1,0 +1,38 @@
+[package]
+name = "chelus"
+version = "0.9.0"
+edition = "2021"
+license = "MIT"
+description = "Chelus: a small, persistent AI agent built for constrained and 32-bit hardware."
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+chrono = { version = "0.4", features = ["clock"] }
+sha2 = "0.10"
+sha1 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+url = "2"
+rand = "0.8"
+libc = "0.2"
+similar = "2"
+flate2 = "1"
+walkdir = "2"
+globset = "0.4"
+ctrlc = "3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

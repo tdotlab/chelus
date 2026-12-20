@@ -1,0 +1,1149 @@
+use std::io::{self, Read};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use rand::Rng;
+use serde_json::{json, Value};
+
+use crate::config::Settings;
+
+pub const RETRY_AFTER_CAP_S: f64 = 600.0;
+pub const BACKOFF_BASE_S: f64 = 2.0;
+pub const BACKOFF_MAX_S: f64 = 60.0;
+pub const LONG_WAIT_S: f64 = 60.0;
+pub const RESPONSE_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct ProviderError {
+    pub message: String,
+    pub retryable: bool,
+    pub transient: bool,
+    pub retry_after: Option<f64>,
+}
+
+impl std::fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for ProviderError {}
+
+impl ProviderError {
+    pub fn permanent(msg: impl Into<String>) -> Self {
+        Self {
+            message: msg.into(),
+            retryable: false,
+            transient: false,
+            retry_after: None,
+        }
+    }
+
+    pub fn retryable(msg: impl Into<String>, transient: bool, retry_after: Option<f64>) -> Self {
+        Self {
+            message: msg.into(),
+            retryable: true,
+            transient,
+            retry_after,
+        }
+    }
+}
+
+pub fn jittered_backoff(attempt: usize, base: f64, cap: f64, jitter: f64) -> f64 {
+    let exp = attempt.saturating_sub(1).min(16) as i32;
+    let delay = (base * 2.0f64.powi(exp)).min(cap);
+    let j = rand::thread_rng().gen_range(0.0..=jitter * delay);
+    delay + j
+}
+
+pub fn parse_retry_after(raw: Option<&str>) -> Option<f64> {
+    let text = raw?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(v) = text.parse::<f64>() {
+        if v.is_finite() {
+            return Some(v.max(0.0));
+        }
+        return None;
+    }
+    if let Ok(dt) = DateTime::parse_from_rfc2822(text) {
+        let secs = (dt.with_timezone(&Utc) - Utc::now()).num_milliseconds() as f64 / 1000.0;
+        return Some(secs.max(0.0));
+    }
+    None
+}
+
+fn api_message(msg: &Value, thinking: bool) -> Value {
+    let Some(obj) = msg.as_object() else {
+        return msg.clone();
+    };
+    let mut out = serde_json::Map::new();
+    for k in ["role", "content", "tool_calls", "tool_call_id", "name"] {
+        if let Some(v) = obj.get(k) {
+            out.insert(k.to_string(), v.clone());
+        }
+    }
+    let role = obj.get("role").and_then(Value::as_str).unwrap_or("");
+    if role == "user" {
+        if let Some(ac) = obj.get("api_content") {
+            if !ac.is_null() {
+                out.insert("content".to_string(), ac.clone());
+            }
+        }
+    }
+    if role == "assistant" {
+        let has_calls = out
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty());
+        let empty_content = out
+            .get("content")
+            .and_then(Value::as_str)
+            .is_some_and(str::is_empty);
+        if has_calls && empty_content {
+            out.insert("content".to_string(), Value::Null);
+        }
+        if thinking {
+            let rc = obj
+                .get("reasoning_content")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(" ");
+            out.insert("reasoning_content".to_string(), Value::String(rc.to_string()));
+        }
+    }
+    Value::Object(out)
+}
+
+pub fn build_payload(
+    s: &Settings,
+    messages: &[Value],
+    tools: &[Value],
+    max_tokens: Option<i64>,
+) -> Value {
+    let deepseek = s.provider == "deepseek";
+    let shaped: Vec<Value> = messages
+        .iter()
+        .map(|m| api_message(m, s.thinking && deepseek))
+        .collect();
+    let mut payload = json!({
+        "model": s.model,
+        "messages": shaped,
+        "max_tokens": max_tokens.unwrap_or(s.max_tokens),
+        "stream": false,
+    });
+    let map = payload.as_object_mut().unwrap();
+    if s.temperature >= 0.0 && s.temperature.is_finite() {
+        map.insert("temperature".to_string(), json!(s.temperature));
+    }
+    // Audit fix: only send llama-server chat_template_kwargs for local OpenAI-compatible servers.
+    if s.is_local() && s.provider == "openai" {
+        map.insert(
+            "chat_template_kwargs".to_string(),
+            json!({ "enable_thinking": s.thinking }),
+        );
+    }
+    if deepseek {
+        map.insert(
+            "thinking".to_string(),
+            json!({ "type": if s.thinking { "enabled" } else { "disabled" } }),
+        );
+        if s.thinking {
+            map.insert(
+                "reasoning_effort".to_string(),
+                Value::String(s.reasoning_effort.clone()),
+            );
+        }
+    }
+    if !tools.is_empty() {
+        map.insert("tools".to_string(), Value::Array(tools.to_vec()));
+    }
+    payload
+}
+
+/// Persistent HTTP/1.1 keep-alive TLS client (eliminates per-step TLS handshake overhead on 32-bit phone).
+pub struct ProviderClient {
+    agent: ureq::Agent,
+}
+
+impl ProviderClient {
+    pub fn new(timeout_s: f64) -> Self {
+        let t = Duration::from_secs_f64(timeout_s.clamp(1.0, 1800.0));
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(t.min(Duration::from_secs(30)))
+            .timeout_read(t)
+            .timeout_write(t)
+            .build();
+        Self { agent }
+    }
+
+    pub fn chat(
+        &self,
+        s: &Settings,
+        api_key: &str,
+        messages: &[Value],
+        tools: &[Value],
+        max_tokens: Option<i64>,
+        on_retry: &mut dyn FnMut(usize, usize, f64, &str),
+    ) -> Result<Value, ProviderError> {
+        let max_retries = s.api_max_retries.max(0) as usize;
+        let mut attempt = 0usize;
+        loop {
+            match self.chat_once(s, api_key, messages, tools, max_tokens) {
+                Ok(msg) => return Ok(msg),
+                Err(e) => {
+                    if !e.retryable || attempt >= max_retries {
+                        if attempt > 0 {
+                            return Err(ProviderError {
+                                message: format!("{} (gave up after {attempt} retries)", e.message),
+                                retryable: e.retryable,
+                                transient: e.transient,
+                                retry_after: e.retry_after,
+                            });
+                        }
+                        return Err(e);
+                    }
+                    attempt += 1;
+                    let wait = match e.retry_after {
+                        Some(ra) => ra.min(RETRY_AFTER_CAP_S),
+                        None => jittered_backoff(attempt, BACKOFF_BASE_S, BACKOFF_MAX_S, 0.5),
+                    };
+                    on_retry(attempt, max_retries, wait, &e.message);
+                    std::thread::sleep(Duration::from_secs_f64(wait.max(0.0)));
+                }
+            }
+        }
+    }
+
+    fn chat_once(
+        &self,
+        s: &Settings,
+        api_key: &str,
+        messages: &[Value],
+        tools: &[Value],
+        max_tokens: Option<i64>,
+    ) -> Result<Value, ProviderError> {
+        if s.is_codex() {
+            return self.chat_once_codex(s, messages, tools);
+        }
+        let url = format!("{}/chat/completions", s.base_url.trim_end_matches('/'));
+        let body = serde_json::to_string(&build_payload(s, messages, tools, max_tokens))
+            .map_err(|e| ProviderError::permanent(format!("failed to encode request: {e}")))?;
+
+        let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
+        let mut req = self
+            .agent
+            .post(&url)
+            .set("Content-Type", "application/json")
+            .set("Accept", "application/json")
+            .timeout(Duration::from_secs_f64(s.request_timeout.max(1.0)));
+        if !api_key.is_empty() {
+            req = req.set("Authorization", &format!("Bearer {api_key}"));
+        }
+
+        let resp = match req.send_string(&body) {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, r)) => {
+                return Err(http_error(code, r));
+            }
+            Err(ureq::Error::Transport(t)) => {
+                let msg = t.to_string();
+                let low = msg.to_ascii_lowercase();
+                if low.contains("certificate") || low.contains("tls") && low.contains("verify") {
+                    return Err(ProviderError::permanent(format!(
+                        "TLS certificate check failed for {}: {msg}. Check the phone's date and time.",
+                        s.base_url
+                    )));
+                }
+                return Err(ProviderError::retryable(
+                    format!("could not reach {}: {msg}", s.base_url),
+                    true,
+                    None,
+                ));
+            }
+        };
+
+        let raw = read_until(resp.into_reader(), deadline, s.request_deadline)?;
+        parse_and_validate_response(&raw)
+    }
+}
+
+fn read_until(
+    mut reader: impl Read,
+    deadline: Instant,
+    total: f64,
+) -> Result<Vec<u8>, ProviderError> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 32_768];
+    loop {
+        if Instant::now() > deadline {
+            return Err(ProviderError::retryable(
+                format!("model request took longer than {total}s in total"),
+                true,
+                None,
+            ));
+        }
+        match reader.read(&mut buf) {
+            Ok(0) => return Ok(out),
+            Ok(n) => {
+                if out.len() + n > RESPONSE_MAX_BYTES {
+                    return Err(ProviderError::retryable(
+                        format!("model response exceeded {RESPONSE_MAX_BYTES} bytes"),
+                        true,
+                        None,
+                    ));
+                }
+                out.extend_from_slice(&buf[..n]);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                return Err(ProviderError::retryable(
+                    format!("network error reading model response: {e}"),
+                    true,
+                    None,
+                ));
+            }
+        }
+    }
+}
+
+fn http_error(code: u16, resp: ureq::Response) -> ProviderError {
+    let header_ra = parse_retry_after(resp.header("Retry-After"));
+    let mut buf = Vec::new();
+    let _ = resp.into_reader().take(2048).read_to_end(&mut buf);
+    let mut detail = String::new();
+    let mut retry_after = header_ra;
+    if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&buf) {
+        if let Some(Value::Object(err)) = map.get("error") {
+            if let Some(m) = err.get("message").and_then(Value::as_str) {
+                detail = m.chars().take(300).collect();
+            }
+            if retry_after.is_none() {
+                retry_after = err
+                    .get("retry_after")
+                    .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| parse_retry_after(Some(s)))))
+                    .filter(|v| v.is_finite());
+            }
+        }
+        if retry_after.is_none() {
+            retry_after = map
+                .get("retry_after")
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| parse_retry_after(Some(s)))))
+                .filter(|v| v.is_finite());
+        }
+    }
+    let hint = match code {
+        401 => ": the API key was rejected (check the key file in ~/.config/chelus)",
+        402 => ": the provider account is out of balance",
+        429 => ": rate limited by the provider",
+        c if c >= 500 => ": provider server error",
+        _ => "",
+    };
+    let mut msg = format!("model API returned HTTP {code}{hint}");
+    if !detail.is_empty() {
+        msg.push_str(&format!(" ({detail})"));
+    }
+    let retryable = code == 408 || code == 429 || code >= 500;
+    let transient = code == 408 || code >= 500;
+    ProviderError {
+        message: msg,
+        retryable,
+        transient,
+        retry_after,
+    }
+}
+
+pub fn parse_and_validate_response(raw: &[u8]) -> Result<Value, ProviderError> {
+    let preview: String = String::from_utf8_lossy(&raw[..raw.len().min(300)]).into_owned();
+    let bad = || {
+        ProviderError::retryable(
+            format!("unexpected response from model API: {preview:?}"),
+            true,
+            None,
+        )
+    };
+    let data: Value = serde_json::from_slice(raw).map_err(|_| bad())?;
+    let choice = data
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .ok_or_else(bad)?;
+    let message = choice
+        .get("message")
+        .and_then(Value::as_object)
+        .ok_or_else(bad)?;
+    for field in ["content", "reasoning_content"] {
+        if let Some(v) = message.get(field) {
+            if !v.is_null() && !v.is_string() {
+                return Err(bad());
+            }
+        }
+    }
+    let mut normalized_calls = Vec::new();
+    if let Some(calls_val) = message.get("tool_calls") {
+        if !calls_val.is_null() {
+            let calls = calls_val.as_array().ok_or_else(bad)?;
+            for tc in calls {
+                let tc_obj = tc.as_object().ok_or_else(bad)?;
+                let id = tc_obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(bad)?;
+                let fn_obj = tc_obj
+                    .get("function")
+                    .and_then(Value::as_object)
+                    .ok_or_else(bad)?;
+                let name = fn_obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(bad)?;
+                let args_str = match fn_obj.get("arguments") {
+                    None | Some(Value::Null) => "{}",
+                    Some(Value::String(s)) => {
+                        if s.is_empty() {
+                            "{}"
+                        } else {
+                            s.as_str()
+                        }
+                    }
+                    Some(_) => return Err(bad()),
+                };
+                normalized_calls.push(json!({
+                    "id": id,
+                    "type": "function",
+                    "function": { "name": name, "arguments": args_str }
+                }));
+            }
+        }
+    }
+    let mut out = serde_json::Map::new();
+    out.insert("role".to_string(), Value::String("assistant".to_string()));
+    out.insert(
+        "content".to_string(),
+        message.get("content").cloned().unwrap_or(Value::Null),
+    );
+    if !normalized_calls.is_empty() {
+        out.insert("tool_calls".to_string(), Value::Array(normalized_calls));
+    }
+    if let Some(rc) = message
+        .get("reasoning_content")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert("reasoning_content".to_string(), Value::String(rc.to_string()));
+    }
+    out.insert(
+        "_finish_reason".to_string(),
+        choice.get("finish_reason").cloned().unwrap_or(Value::Null),
+    );
+    out.insert(
+        "_usage".to_string(),
+        data.get("usage").cloned().unwrap_or(Value::Null),
+    );
+    Ok(Value::Object(out))
+}
+
+// ---- ChatGPT / Codex Responses API (SSE) adapter ----
+
+fn clamp_call_id(id: &str) -> String {
+    if id.len() <= 64 {
+        id.to_string()
+    } else {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(id.as_bytes());
+        format!("call_{}", &hex::encode(h.finalize())[..32])
+    }
+}
+
+struct WireCallIds {
+    seen: std::collections::HashMap<String, usize>,
+    queues: std::collections::HashMap<String, std::collections::VecDeque<String>>,
+}
+
+impl WireCallIds {
+    fn new() -> Self {
+        Self {
+            seen: std::collections::HashMap::new(),
+            queues: std::collections::HashMap::new(),
+        }
+    }
+
+    fn for_call(&mut self, raw: &str) -> String {
+        let base = clamp_call_id(raw);
+        let n = self.seen.entry(base.clone()).or_insert(0);
+        let wire = if *n == 0 {
+            base.clone()
+        } else {
+            clamp_call_id(&format!("{base}_dup{}", *n))
+        };
+        *n += 1;
+        self.queues.entry(base).or_default().push_back(wire.clone());
+        wire
+    }
+
+    fn for_output(&mut self, raw: &str) -> String {
+        let base = clamp_call_id(raw);
+        self.queues
+            .get_mut(&base)
+            .and_then(|q| q.pop_front())
+            .unwrap_or(base)
+    }
+}
+
+fn content_to_codex_parts(content: Option<&Value>, text_type: &str) -> Vec<Value> {
+    let mut parts = Vec::new();
+    match content {
+        Some(Value::String(s)) => {
+            if !s.is_empty() {
+                parts.push(json!({ "type": text_type, "text": s }));
+            }
+        }
+        Some(Value::Array(arr)) => {
+            for item in arr {
+                let Some(obj) = item.as_object() else {
+                    continue;
+                };
+                match obj.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "text" | "input_text" | "output_text" => {
+                        if let Some(t) = obj.get("text").and_then(Value::as_str) {
+                            parts.push(json!({ "type": text_type, "text": t }));
+                        }
+                    }
+                    "image_url" | "input_image" if text_type == "input_text" => {
+                        let url_opt = obj.get("image_url").and_then(|v| {
+                            v.as_str()
+                                .or_else(|| v.as_object().and_then(|o| o.get("url")).and_then(Value::as_str))
+                        });
+                        if let Some(u) = url_opt {
+                            if !u.is_empty() {
+                                parts.push(json!({ "type": "input_image", "image_url": u }));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    parts
+}
+
+/// Convert Chelus chat-completions messages & tool schemas into a Codex Responses API payload.
+pub fn build_codex_payload(s: &Settings, messages: &[Value], tools: &[Value]) -> Value {
+    let mut instructions_parts: Vec<String> = Vec::new();
+    let mut input: Vec<Value> = Vec::new();
+    let mut wire_ids = WireCallIds::new();
+
+    for (msg_idx, msg) in messages.iter().enumerate() {
+        let Some(obj) = msg.as_object() else {
+            continue;
+        };
+        let role = obj.get("role").and_then(Value::as_str).unwrap_or("");
+        match role {
+            "system" | "developer" => {
+                if let Some(text) = obj.get("content").and_then(Value::as_str) {
+                    let t = text.trim();
+                    if !t.is_empty() {
+                        instructions_parts.push(t.to_string());
+                    }
+                }
+            }
+            "user" => {
+                let effective = obj
+                    .get("api_content")
+                    .filter(|v| !v.is_null())
+                    .or_else(|| obj.get("content"));
+                let parts = content_to_codex_parts(effective, "input_text");
+                if !parts.is_empty() {
+                    input.push(json!({
+                        "type": "message",
+                        "role": "user",
+                        "content": parts,
+                    }));
+                }
+            }
+            "assistant" => {
+                let parts = content_to_codex_parts(obj.get("content"), "output_text");
+                if !parts.is_empty() {
+                    input.push(json!({
+                        "type": "message",
+                        "role": "assistant",
+                        "content": parts,
+                    }));
+                }
+                if let Some(calls) = obj.get("tool_calls").and_then(Value::as_array) {
+                    for (tc_idx, tc) in calls.iter().enumerate() {
+                        let Some(tc_obj) = tc.as_object() else {
+                            continue;
+                        };
+                        let Some(fn_obj) = tc_obj.get("function").and_then(Value::as_object) else {
+                            continue;
+                        };
+                        let Some(name) = fn_obj
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .filter(|n| !n.trim().is_empty())
+                        else {
+                            continue;
+                        };
+                        let args_str = match fn_obj.get("arguments") {
+                            Some(Value::String(st)) if !st.trim().is_empty() => st.clone(),
+                            Some(v @ Value::Object(_)) => v.to_string(),
+                            _ => "{}".to_string(),
+                        };
+                        let raw_id = tc_obj
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .filter(|id| !id.trim().is_empty())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| format!("call_{msg_idx}_{tc_idx}"));
+                        input.push(json!({
+                            "type": "function_call",
+                            "call_id": wire_ids.for_call(&raw_id),
+                            "name": name,
+                            "arguments": args_str,
+                        }));
+                    }
+                }
+            }
+            "tool" => {
+                let Some(raw_id) = obj
+                    .get("tool_call_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.trim().is_empty())
+                else {
+                    continue;
+                };
+                let out_val = match obj.get("content") {
+                    Some(Value::String(st)) => Value::String(st.clone()),
+                    Some(Value::Null) | None => Value::String(String::new()),
+                    Some(other) => Value::String(other.to_string()),
+                };
+                input.push(json!({
+                    "type": "function_call_output",
+                    "call_id": wire_ids.for_output(raw_id),
+                    "output": out_val,
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    let instructions = if instructions_parts.is_empty() {
+        "You are Chelus, a helpful personal assistant.".to_string()
+    } else {
+        instructions_parts.join("\n\n")
+    };
+
+    let mut payload = json!({
+        "model": s.model,
+        "instructions": instructions,
+        "input": input,
+        "store": false,
+        "stream": true,
+    });
+    let map = payload.as_object_mut().unwrap();
+
+    if !tools.is_empty() {
+        let mut resp_tools = Vec::with_capacity(tools.len());
+        for t in tools {
+            let fn_obj = t.get("function").and_then(Value::as_object);
+            let Some(fn_obj) = fn_obj else {
+                continue;
+            };
+            let Some(name) = fn_obj
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|n| !n.trim().is_empty())
+            else {
+                continue;
+            };
+            resp_tools.push(json!({
+                "type": "function",
+                "name": name,
+                "description": fn_obj.get("description").and_then(Value::as_str).unwrap_or(""),
+                "strict": false,
+                "parameters": fn_obj.get("parameters").cloned().unwrap_or_else(|| json!({"type": "object", "properties": {}})),
+            }));
+        }
+        if !resp_tools.is_empty() {
+            map.insert("tools".to_string(), Value::Array(resp_tools));
+        }
+    }
+
+    if s.thinking {
+        map.insert("reasoning".to_string(), json!({ "effort": s.reasoning_effort }));
+    }
+
+    payload
+}
+
+fn codex_usage_to_chelus(usage: &Value) -> Value {
+    let Some(obj) = usage.as_object() else {
+        return Value::Null;
+    };
+    let input_tokens = obj.get("input_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let output_tokens = obj.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
+    let cached = obj
+        .get("input_tokens_details")
+        .and_then(Value::as_object)
+        .and_then(|d| d.get("cached_tokens"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let miss = (input_tokens - cached).max(0);
+    json!({
+        "prompt_tokens": input_tokens,
+        "completion_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+        "prompt_cache_hit_tokens": cached,
+        "prompt_cache_miss_tokens": miss,
+    })
+}
+
+fn extract_codex_message_text(item: &Value) -> String {
+    let mut out = String::new();
+    if let Some(parts) = item.get("content").and_then(Value::as_array) {
+        for p in parts {
+            let ptype = p.get("type").and_then(Value::as_str).unwrap_or("");
+            if ptype == "output_text" || ptype == "text" {
+                if let Some(t) = p.get("text").and_then(Value::as_str) {
+                    out.push_str(t);
+                }
+            } else if ptype == "refusal" {
+                if let Some(t) = p.get("refusal").and_then(Value::as_str) {
+                    out.push_str(t);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn codex_output_to_message(
+    items: &[Value],
+    delta_text: &str,
+    usage: &Value,
+    status: &str,
+) -> Value {
+    let mut text_parts = Vec::new();
+    let mut tool_calls = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        match item.get("type").and_then(Value::as_str).unwrap_or("") {
+            "message" => {
+                let t = extract_codex_message_text(item);
+                if !t.is_empty() {
+                    text_parts.push(t);
+                }
+            }
+            "function_call" => {
+                let Some(name) = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| !n.trim().is_empty())
+                else {
+                    continue;
+                };
+                let call_id = item
+                    .get("call_id")
+                    .or_else(|| item.get("id"))
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.trim().is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("call_out_{idx}"));
+                let args = match item.get("arguments") {
+                    Some(Value::String(s)) if !s.is_empty() => s.clone(),
+                    Some(v @ Value::Object(_)) => v.to_string(),
+                    _ => "{}".to_string(),
+                };
+                tool_calls.push(json!({
+                    "id": call_id,
+                    "type": "function",
+                    "function": { "name": name, "arguments": args },
+                }));
+            }
+            _ => {}
+        }
+    }
+    let content = if !text_parts.is_empty() {
+        text_parts.join("")
+    } else {
+        delta_text.to_string()
+    };
+    let finish_reason = if status == "incomplete" {
+        "length"
+    } else if !tool_calls.is_empty() {
+        "tool_calls"
+    } else {
+        "stop"
+    };
+    let mut out = serde_json::Map::new();
+    out.insert("role".to_string(), Value::String("assistant".to_string()));
+    out.insert(
+        "content".to_string(),
+        if content.is_empty() && !tool_calls.is_empty() {
+            Value::Null
+        } else {
+            Value::String(content)
+        },
+    );
+    if !tool_calls.is_empty() {
+        out.insert("tool_calls".to_string(), Value::Array(tool_calls));
+    }
+    out.insert(
+        "_finish_reason".to_string(),
+        Value::String(finish_reason.to_string()),
+    );
+    out.insert("_usage".to_string(), codex_usage_to_chelus(usage));
+    Value::Object(out)
+}
+
+fn codex_sse_error(event_val: &Value) -> ProviderError {
+    let err_obj = event_val
+        .get("response")
+        .and_then(|r| r.get("error"))
+        .or_else(|| event_val.get("error"))
+        .unwrap_or(event_val);
+    let code = err_obj
+        .get("code")
+        .or_else(|| err_obj.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let msg = err_obj
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("Codex Responses API returned an error");
+    let retryable = code.contains("rate_limit")
+        || code.contains("server_error")
+        || code.contains("overloaded")
+        || code.contains("timeout");
+    if retryable {
+        ProviderError::retryable(format!("Codex API error ({code}): {msg}"), code != "rate_limit", None)
+    } else {
+        ProviderError::permanent(format!("Codex API error: {msg}"))
+    }
+}
+
+/// Parse a Codex Responses API SSE stream (or plain JSON fallback) into Chelus's normalized assistant message.
+pub fn parse_codex_sse(raw: &[u8]) -> Result<Value, ProviderError> {
+    let text = String::from_utf8_lossy(raw);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(ProviderError::retryable("empty response from Codex API", true, None));
+    }
+    // Plain JSON fallback (e.g. non-streaming proxies or mock servers).
+    if trimmed.starts_with('{') {
+        if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+            if let Some(err) = val.get("error").filter(|v| !v.is_null()) {
+                return Err(codex_sse_error(&json!({ "error": err })));
+            }
+            if let Some(items) = val.get("output").and_then(Value::as_array) {
+                let status = val.get("status").and_then(Value::as_str).unwrap_or("completed");
+                let usage = val.get("usage").unwrap_or(&Value::Null);
+                return Ok(codex_output_to_message(items, "", usage, status));
+            }
+            if val.get("choices").is_some() {
+                return parse_and_validate_response(raw);
+            }
+        }
+    }
+
+    let mut done_items: Vec<Value> = Vec::new();
+    let mut pending_calls: std::collections::BTreeMap<usize, (String, String, String)> =
+        std::collections::BTreeMap::new();
+    let mut delta_text = String::new();
+    let mut terminal_usage = Value::Null;
+    let mut terminal_status = "completed".to_string();
+    let mut terminal_output: Option<Vec<Value>> = None;
+    let mut saw_event = false;
+
+    let mut cur_event = String::new();
+    let mut data_lines: Vec<&str> = Vec::new();
+
+    let flush = |ev_name: &str,
+                 data: &mut Vec<&str>,
+                 done_items: &mut Vec<Value>,
+                 pending_calls: &mut std::collections::BTreeMap<usize, (String, String, String)>,
+                 delta_text: &mut String,
+                 terminal_usage: &mut Value,
+                 terminal_status: &mut String,
+                 terminal_output: &mut Option<Vec<Value>>,
+                 saw_event: &mut bool|
+     -> Result<(), ProviderError> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let payload_str = data.join("\n");
+        data.clear();
+        if payload_str.trim() == "[DONE]" {
+            return Ok(());
+        }
+        let Ok(val) = serde_json::from_str::<Value>(&payload_str) else {
+            return Ok(());
+        };
+        *saw_event = true;
+        let etype = val
+            .get("type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(ev_name);
+        match etype {
+            "response.output_item.added" => {
+                if let Some(item) = val.get("item") {
+                    if item.get("type").and_then(Value::as_str) == Some("function_call") {
+                        let out_idx = val
+                            .get("output_index")
+                            .and_then(Value::as_u64)
+                            .map(|i| i as usize)
+                            .unwrap_or(pending_calls.len());
+                        let cid = item
+                            .get("call_id")
+                            .or_else(|| item.get("id"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let args = item
+                            .get("arguments")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        pending_calls.entry(out_idx).or_insert((cid, name, args));
+                    }
+                }
+            }
+            "response.function_call_arguments.delta" => {
+                if let Some(d) = val.get("delta").and_then(Value::as_str) {
+                    let out_idx = val
+                        .get("output_index")
+                        .and_then(Value::as_u64)
+                        .map(|i| i as usize)
+                        .unwrap_or(0);
+                    if let Some(entry) = pending_calls.get_mut(&out_idx) {
+                        entry.2.push_str(d);
+                    }
+                }
+            }
+            "response.function_call_arguments.done" => {
+                if let Some(a) = val.get("arguments").and_then(Value::as_str) {
+                    let out_idx = val
+                        .get("output_index")
+                        .and_then(Value::as_u64)
+                        .map(|i| i as usize)
+                        .unwrap_or(0);
+                    if let Some(entry) = pending_calls.get_mut(&out_idx) {
+                        entry.2 = a.to_string();
+                    }
+                }
+            }
+            "response.output_item.done" => {
+                if let Some(out_idx) = val.get("output_index").and_then(Value::as_u64) {
+                    pending_calls.remove(&(out_idx as usize));
+                }
+                if let Some(item) = val.get("item") {
+                    done_items.push(item.clone());
+                }
+            }
+            "response.output_text.delta" | "response.text.delta" | "response.refusal.delta" => {
+                if let Some(d) = val.get("delta").and_then(Value::as_str) {
+                    delta_text.push_str(d);
+                }
+            }
+            "response.completed" | "response.incomplete" => {
+                if let Some(resp) = val.get("response") {
+                    if let Some(u) = resp.get("usage").filter(|u| !u.is_null()) {
+                        *terminal_usage = u.clone();
+                    }
+                    if let Some(st) = resp.get("status").and_then(Value::as_str) {
+                        *terminal_status = st.to_string();
+                    } else if etype == "response.incomplete" {
+                        *terminal_status = "incomplete".to_string();
+                    }
+                    if let Some(out_arr) = resp.get("output").and_then(Value::as_array) {
+                        if !out_arr.is_empty() {
+                            *terminal_output = Some(out_arr.clone());
+                        }
+                    }
+                }
+            }
+            "response.failed" | "error" => {
+                return Err(codex_sse_error(&val));
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if line.is_empty() {
+            flush(
+                &cur_event,
+                &mut data_lines,
+                &mut done_items,
+                &mut pending_calls,
+                &mut delta_text,
+                &mut terminal_usage,
+                &mut terminal_status,
+                &mut terminal_output,
+                &mut saw_event,
+            )?;
+            cur_event.clear();
+            continue;
+        }
+        if line.starts_with(':') {
+            continue;
+        }
+        if let Some(ev) = line.strip_prefix("event:") {
+            cur_event = ev.trim().to_string();
+        } else if let Some(d) = line.strip_prefix("data:") {
+            data_lines.push(d.strip_prefix(' ').unwrap_or(d));
+        }
+    }
+    flush(
+        &cur_event,
+        &mut data_lines,
+        &mut done_items,
+        &mut pending_calls,
+        &mut delta_text,
+        &mut terminal_usage,
+        &mut terminal_status,
+        &mut terminal_output,
+        &mut saw_event,
+    )?;
+
+    if !saw_event {
+        let preview: String = trimmed.chars().take(240).collect();
+        return Err(ProviderError::retryable(
+            format!("unexpected non-SSE response from Codex API: {preview:?}"),
+            true,
+            None,
+        ));
+    }
+
+    let mut items = if !done_items.is_empty() {
+        done_items
+    } else if let Some(term) = terminal_output {
+        term
+    } else {
+        Vec::new()
+    };
+
+    // Settle any announced function_calls whose output_item.done was omitted by backend.
+    for (_, (cid, name, args)) in pending_calls {
+        if !name.is_empty() {
+            items.push(json!({
+                "type": "function_call",
+                "call_id": cid,
+                "name": name,
+                "arguments": if args.is_empty() { "{}" } else { args.as_str() },
+            }));
+        }
+    }
+
+    Ok(codex_output_to_message(
+        &items,
+        &delta_text,
+        &terminal_usage,
+        &terminal_status,
+    ))
+}
+
+fn is_official_codex_url(base_url: &str) -> bool {
+    url::Url::parse(base_url).ok().is_some_and(|u| {
+        u.scheme() == "https"
+            && u.host_str() == Some("chatgpt.com")
+            && u.path().trim_end_matches('/').starts_with("/backend-api/codex")
+    })
+}
+
+impl ProviderClient {
+    fn chat_once_codex(
+        &self,
+        s: &Settings,
+        messages: &[Value],
+        tools: &[Value],
+    ) -> Result<Value, ProviderError> {
+        let url = format!("{}/responses", s.base_url.trim_end_matches('/'));
+        let body = serde_json::to_string(&build_codex_payload(s, messages, tools))
+            .map_err(|e| ProviderError::permanent(format!("failed to encode Codex request: {e}")))?;
+        let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
+        let mut token = crate::codex_auth::get_valid_access_token(&self.agent, s, None, None)?;
+        let mut retried_401 = false;
+
+        loop {
+            let mut req = self
+                .agent
+                .post(&url)
+                .set("Authorization", &format!("Bearer {token}"))
+                .set("Content-Type", "application/json")
+                .set("Accept", "text/event-stream")
+                .timeout(Duration::from_secs_f64(s.request_timeout.max(1.0)));
+
+            if is_official_codex_url(&s.base_url) {
+                req = req
+                    .set("User-Agent", &format!("Chelus/{}", crate::config::VERSION))
+                    .set("originator", "chelus");
+            } else {
+                req = req
+                    .set("User-Agent", &format!("codex_cli_rs/{} (Chelus)", crate::config::VERSION))
+                    .set("originator", "codex_cli_rs");
+            }
+            for (k, v) in crate::codex_auth::jwt_account_headers(&token) {
+                req = req.set(&k, &v);
+            }
+
+            match req.send_string(&body) {
+                Ok(resp) => {
+                    let raw = read_until(resp.into_reader(), deadline, s.request_deadline)?;
+                    return parse_codex_sse(&raw);
+                }
+                Err(ureq::Error::Status(401, r)) if !retried_401 => {
+                    retried_401 = true;
+                    // Drain body briefly before retrying with a refreshed token.
+                    let mut _sink = Vec::new();
+                    let _ = r.into_reader().take(2048).read_to_end(&mut _sink);
+                    if std::env::var("CHELUS_CODEX_ACCESS_TOKEN").is_ok_and(|v| !v.trim().is_empty()) {
+                        return Err(ProviderError::permanent(
+                            "Codex returned HTTP 401 for CHELUS_CODEX_ACCESS_TOKEN.",
+                        ));
+                    }
+                    token = crate::codex_auth::get_valid_access_token(
+                        &self.agent,
+                        s,
+                        Some(&token),
+                        None,
+                    )?;
+                }
+                Err(ureq::Error::Status(code, r)) => {
+                    return Err(http_error(code, r));
+                }
+                Err(ureq::Error::Transport(t)) => {
+                    let msg = t.to_string();
+                    let low = msg.to_ascii_lowercase();
+                    if low.contains("certificate") || (low.contains("tls") && low.contains("verify")) {
+                        return Err(ProviderError::permanent(format!(
+                            "TLS certificate check failed for {}: {msg}. Check the phone's date and time.",
+                            s.base_url
+                        )));
+                    }
+                    return Err(ProviderError::retryable(
+                        format!("could not reach {}: {msg}", s.base_url),
+                        true,
+                        None,
+                    ));
+                }
+            }
+        }
+    }
+}

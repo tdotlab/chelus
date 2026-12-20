@@ -4,7 +4,11 @@
 set -eu
 host="${CHELUS_HOST:-galaxy-a10e}"
 cd "$(dirname "$0")/.."
-tar --exclude=__pycache__ -cf - chelus tests skills scripts chelus.sh |
+if [ -d skills ]; then
+  tar --exclude=__pycache__ -cf - chelus tests skills scripts chelus.sh
+else
+  tar --exclude=__pycache__ -cf - chelus tests scripts chelus.sh -C .. skills
+fi |
   ssh -o BatchMode=yes "$host" '
     set -eu
     stage=$(mktemp -d "$HOME/.chelus-deploy.XXXXXX")

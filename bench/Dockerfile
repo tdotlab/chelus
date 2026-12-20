@@ -9,7 +9,7 @@ RUN apt-get update \
  && mkdir /state /out && chown chelus:chelus /state /out
 
 USER chelus
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app:/app/legacy
 WORKDIR /app
 ENTRYPOINT ["sh", "/app/bench/entry.sh"]
 CMD ["help"]

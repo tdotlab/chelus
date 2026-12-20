@@ -1,32 +1,42 @@
 # Chelus: agent instructions
 
-Chelus is a Python standard-library-only AI agent for 32-bit Android/Termux, inspired by Hermes Agent. Setup and usage: [README.md](README.md). Verified state and gaps: [docs/STATUS.md](docs/STATUS.md). Hermes attribution: [NOTICE](NOTICE).
+Chelus is a tiny, persistent, single-binary Rust AI agent built for constrained and low-resource hardware (~8–9 MB RAM). Setup and usage: [README.md](README.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Capabilities: [docs/CAPABILITIES.md](docs/CAPABILITIES.md). Verified state and gaps: [docs/STATUS.md](docs/STATUS.md). Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md). Hermes attribution: [NOTICE](NOTICE).
+
+The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`legacy/`](legacy/README.md). It is **not** maintained in feature-parity lockstep with the Rust flagship.
 
 ## Constraints
 
-- Support 32-bit Termux (armv8l). No pip dependencies or native Python extensions; keep optional integrations off the default import path.
-- Never disable TLS verification or print, log or commit credentials. This repo is public: keep personal details, IPs, account information and hostnames other than `galaxy-a10e` out of it.
-- Preserve safety boundaries: risky tools set `risky=True` and use the approval gate; file tools protect config/data/`~/.ssh`; guests stay within `workdir` and cannot reach owner-only features. Shell access is not a sandbox.
-- Tests with mocks are not live tests. Verify on the actual phone before claiming device or background reliability. Add regressions for failure paths.
-- For Hermes ports, read the upstream source, document choices in `docs/hermes/`, agree on a prioritized port list before building, and tackle one subsystem at a time. Keep `NOTICE` and any reused-code license notices accurate.
+- Keep the Rust flagship small and dependency-light: blocking `ureq` + `rustls`, bundled `rusqlite`, no async runtime bloat, size-optimized release profile (`Cargo.toml`).
+- Never disable TLS verification or print, log, or commit credentials. This repo is public: keep personal details, IPs, account information, local machine paths, and hostnames other than `galaxy-a10e` out of it.
+- Preserve safety boundaries: risky tools require approval; file tools protect config/data/notes/`~/.ssh`; guests stay within `workdir` and cannot reach owner-only features. Shell access is not a sandbox.
+- Tests with mocks are not live tests. Verify on actual target hardware before claiming device or background reliability. Add regressions for failure paths.
+- For Hermes-inspired work, read upstream source, document choices in `docs/hermes/`, and keep `NOTICE` accurate.
+- Do not add features to `legacy/` unless explicitly asked; it is preserved as a finished fallback for zero-compile environments (such as iSH Alpine).
 
 ## Code map
 
-- `agent.py`, `guardrails.py`, `repetition.py`: turns, limits, tool dispatch and failure closeout.
-- `provider.py`, `config.py`: HTTPS API, retry/backoff, response validation and settings.
-- `store.py`, `compaction.py`: SQLite history, session ownership and summaries.
-- `tools.py`, `approval.py`: local tools, file confinement, bounded shell capture, approval cards and grants.
-- `jobs.py`: background shell runs, their worker process, logs and finish notices.
-- `search.py`, `edit.py`: `search_files` (ripgrep or a Python walk) and `edit_file` (find and replace, diff on the card).
-- `web.py`, `spill.py`: `web_fetch`/`web_search` with the public-address guard, and long tool output saved for `read_file` paging.
-- `skills.py`, `skill_tools.py`, `skill_guard.py`, `learn.py`, `review.py`, `curator.py`: skills, scanning, background review and archival.
-- `memory.py`, `session_search.py`: MEMORY/USER stores and FTS5 history search.
-- `notes.py`: the Markdown notes vault (parse, link resolution, SQLite index, the six notes tools, link rewriting on move, the review's staged changes, the lint pass, the `/notes` owner view); design in `docs/NOTES.md`.
-- `schedule.py`, `cron.py`, `cron_tool.py`, `cron_scan.py`: schedule parsing, scheduled jobs, the unattended runner and tick, the model's `cron` tool and the job-prompt scan.
-- `cli.py`, `telegram.py`, `stats.py`: user interfaces and optional telemetry.
-- All modules above are under `chelus/`. Tests live in `tests/`; `scripts/deploy.sh` stages and tests on the phone before installing.
-- `website/`: the product site and guides (GitHub Pages, deployed from `main`); see [website/README.md](website/README.md) and [website/AGENTS.md](website/AGENTS.md). Keep its copy in step with the README when behaviour changes.
-- `bench/`: Docker test bench and simulator (`bench/sim.py`, scenarios and model profiles); see `bench/README.md`. Not deployed to the phone.
-- `skills/`: starter skills shipped with the repo (copied into the skills folder by hand); `tests/test_starter_skills.py` holds them to the same checks as a skill the agent writes.
+### Rust flagship (`src/`, `tests/`)
+- `main.rs`, `lib.rs`: binary entry point, `__job-worker` fast path, crate module root.
+- `cli.rs`, `manage.rs`, `setup.rs`, `term.rs`, `personas.rs`: CLI tree, setup hub, `status`/`config`/`env`/`jobs`/`persona`, wizards, terminal UI.
+- `agent.rs`, `guardrails.rs`, `repetition.rs`, `compaction.rs`, `spill.rs`: turn loop, limits, loop detection, context compaction, output spilling.
+- `provider.rs`, `codex_auth.rs`, `config.rs`, `fs_util.rs`: HTTPS API client, Codex OAuth, strict TOML config, `load_env_file()`, atomic `0600`/`0700` file utilities.
+- `store.rs`, `memory.rs`, `session_search.rs`, `notes.rs`: SQLite WAL persistence, `MEMORY.md`/`USER.md`, FTS5 recall, Obsidian-compatible notes vault.
+- `skills/` (`mod.rs`, `tools.rs`, `guard.rs`), `learn.rs`, `review.rs`, `curator.rs`: skills, security scanning, background review, weekly curation.
+- `tools/` (`mod.rs`, `edit.rs`, `search.rs`, `web.rs`, `jobs.rs`), `approval.rs`: built-in tools, approval cards, exact-SHA256 grants.
+- `schedule.rs`, `cron/` (`mod.rs`, `scan.rs`, `tool.rs`): schedule parser, unattended runner, script scrubbing, prompt scan, `cron` tool.
+- `telegram.rs`, `stats.rs`: Telegram Bot API bridge, guest isolation, inline cards, runtime telemetry footer.
+- `tests/*.rs`: Rust integration tests (mocked HTTP, no live API calls).
 
-Run `python -m unittest discover -s tests -t .` after code changes. Keep setup details in the README and evolving verification in `docs/STATUS.md`, not here.
+### Supporting directories
+- `legacy/`: frozen Python 3.11+ stdlib-only Chelus Legacy (`legacy/chelus/`, `legacy/tests/`, `legacy/scripts/`, `legacy/chelus.sh`). Run tests from inside `legacy/`.
+- `skills/`: 4 starter skills (embedded into the Rust binary via `include_str!` and referenced by `legacy/`).
+- `scripts/`: Rust `termux-boot-chelus.sh` and optional `chelus-telemetry.sh`.
+- `website/`: product site and guides (GitHub Pages, deployed from `main`); run `python3 -m unittest discover -s website/tests`.
+- `bench/`: Docker test bench and simulator (currently drives `legacy/chelus`).
+- `docs/`: `ARCHITECTURE.md`, `CAPABILITIES.md`, `STATUS.md`, `ROADMAP.md`, `NOTES.md`, `LOCAL.md`, and `docs/hermes/`.
+
+## Verification
+
+- Rust flagship: `cargo test`
+- Product site: `python3 -m unittest discover -s website/tests`
+- Chelus Legacy (only when touched): `cd legacy && python3 -m unittest discover -s tests -t .`

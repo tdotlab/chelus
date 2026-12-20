@@ -101,11 +101,11 @@ def load_telegram_config(s: Settings) -> tuple[str, int]:
     try:
         token = token_path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        raise ConfigError(f"no Telegram bot token. Put it in {token_path} (chmod 600).") from None
+        raise ConfigError(f"no Telegram bot token. Run 'chelus setup telegram' (or put it in {token_path}, chmod 600).") from None
     try:
         raw_id = id_path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        raise ConfigError(f"no owner user ID. Put your numeric Telegram user ID in {id_path}.") from None
+        raise ConfigError(f"no owner user ID. Run 'chelus setup telegram' (or put your numeric Telegram user ID in {id_path}).") from None
     if not token or ":" not in token:
         raise ConfigError(f"{token_path} doesn't look like a bot token")
     if not raw_id.isdigit():
@@ -370,7 +370,8 @@ class Bridge:
         """One auto-recovery wait with a countdown in the chat. Keeps polling Telegram so
         /stop from the person whose turn it is cancels it; other messages wait their turn.
         Returns False if stopped."""
-        self._send(chat_id, f"[waiting] DeepSeek is unavailable ({error}). Retrying automatically in "
+        provider_name = {"deepseek": "DeepSeek", "chatgpt": "Codex"}.get(self.s.provider, "Model API")
+        self._send(chat_id, f"[waiting] {provider_name} is unavailable ({error}). Retrying automatically in "
                                f"{seconds:.0f}s (try {cycle}/{total}). Send /stop to cancel.")
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:

@@ -16,15 +16,20 @@ EXIT_OK, EXIT_PROVIDER, EXIT_CONFIG, EXIT_INTERRUPT = 0, 1, 2, 130
 CHAT_HINT = "/help lists the commands, /new starts fresh, Ctrl-C cancels a reply, Ctrl-D quits"
 CHAT_HELP = """Commands:
   /new            start a fresh conversation
+  /status         show provider, channels, and capabilities
   /model          select a model
   /reasoning      show or change reasoning
+  /skills         list skills and pending changes
+  /pending        show changes waiting for approval
+  /undo NAME      undo the last change to a skill
   /learn [what]   turn something into a skill
-  /memory         show what Chelus remembers
-  /notes          the notes folder
+  /memory         show memory (or: /memory forget user|memory N)
+  /notes          the notes folder (/notes check, /note NAME)
+  /cron           scheduled jobs (/cron pause|resume|remove JOB)
   /approvals      manage tool grants (revoke ID, clear)
   /quit           exit (Ctrl-D works too)
 Ctrl-C cancels the current reply.
-More: chelus skills --help, chelus memory --help"""
+More: chelus setup, chelus status, chelus config --help, chelus skills --help"""
 CHOICE_KEYS = {"o": approval.ONCE, "y": approval.ONCE, "yes": approval.ONCE, "s": approval.SESSION,
                "a": approval.ALWAYS}
 
@@ -89,7 +94,7 @@ def _ask_permission(req: str) -> str:
 def _wait_out(seconds: float, cycle: int, total: int, error: str) -> bool:
     """Interactive chat waits out an outage too; Ctrl-C cancels the wait and the turn."""
     with SPIN.paused():  # "thinking" would be a lie while it sleeps
-        _event("wait", f"DeepSeek is unavailable ({error}); retrying automatically in {seconds:.0f}s "
+        _event("wait", f"Model API is unavailable ({error}); retrying automatically in {seconds:.0f}s "
                        f"(try {cycle}/{total}); Ctrl-C to cancel")
         time.sleep(seconds)
     return True
@@ -152,6 +157,29 @@ def cmd_chat(s: Settings, args: argparse.Namespace) -> int:
             if line == "/help":
                 print(CHAT_HELP)
                 continue
+            if line == "/status":
+                from . import manage
+                print(manage.render_status(s))
+                continue
+            if line == "/skills":
+                cmd_skills(s, argparse.Namespace(action="list", name=None))
+                continue
+            if line == "/pending":
+                cmd_skills(s, argparse.Namespace(action="pending", name=None))
+                continue
+            if line.startswith("/undo "):
+                cmd_skills(s, argparse.Namespace(action="undo", name=line[len("/undo "):].strip()))
+                continue
+            if line == "/cron" or line.startswith("/cron "):
+                parts = line[len("/cron"):].strip().split()
+                act = parts[0] if parts else "list"
+                rest = parts[1:] if len(parts) > 1 else []
+                if act in ("list", "pause", "resume", "remove", "runs"):
+                    cmd_cron(s, argparse.Namespace(action=act, rest=rest, name=None, repeat=None,
+                                                   script=None, no_agent=False, no_catch_up=False))
+                else:
+                    print("usage: /cron [list | pause|resume|remove JOB | runs [JOB]]")
+                continue
             if line == "/model":
                 if cmd_model(s, args) == EXIT_OK:
                     s = load_settings()
@@ -172,6 +200,13 @@ def cmd_chat(s: Settings, args: argparse.Namespace) -> int:
                 continue
             if line == "/memory":
                 print(memory.owner_view(s))
+                continue
+            if line.startswith("/memory "):
+                parts = line[len("/memory "):].strip().split()
+                if len(parts) == 3 and parts[0] == "forget":
+                    print(memory.forget(s, parts[1], parts[2]))
+                else:
+                    print("usage: /memory  or  /memory forget user|memory N")
                 continue
             if line == "/notes" or line.startswith(("/notes ", "/note ")):
                 cmd, _, rest = line.partition(" ")
@@ -334,6 +369,15 @@ def cmd_skills(s: Settings, args: argparse.Namespace) -> int:
                 print(f"{when}  {skill:<20} {action:<11} {file or '-':<24} by {actor}{'  (undone)' if undone else ''}")
         elif act == "curate":
             print(curator.run(s, store))
+        elif act == "install-starters":
+            from . import manage
+            installed, skipped = manage.install_starter_skills(s)
+            if installed:
+                print("Installed starter skills: " + ", ".join(installed))
+            else:
+                print("All starter skills are already installed.")
+            if skipped:
+                print("Already present (kept untouched): " + ", ".join(skipped))
         return EXIT_OK
     except skills.SkillError as e:
         print(f"[skills] {e}", file=sys.stderr)
@@ -418,12 +462,61 @@ def cmd_cron(s: Settings, args: argparse.Namespace) -> int:
         store.close()
 
 
+def _has_provider_credentials(s: Settings) -> bool:
+    import os
+    if s.provider == "chatgpt":
+        from . import codex_auth
+        if os.environ.get("CHELUS_CODEX_ACCESS_TOKEN", "").strip():
+            return True
+        try:
+            return codex_auth.load_tokens(s) is not None
+        except Exception:
+            return False
+    try:
+        load_api_key(s)
+        return True
+    except ConfigError:
+        return False
+
+
 def cmd_telegram(s: Settings, args: argparse.Namespace) -> int:
-    from . import telegram  # optional feature: only imported when used
+    from . import manage, telegram  # optional feature: only imported when used
+    action = getattr(args, "action", None) or "run"
+    rest = getattr(args, "rest", None) or []
+    if action == "setup":
+        return EXIT_OK if manage.setup_telegram(s.config_dir) else EXIT_CONFIG
+    if action == "guests":
+        sub = rest[0] if rest else "list"
+        if sub == "list":
+            guests = manage.telegram_guests_list(s.config_dir)
+            print("\n".join(str(g) for g in guests) if guests else "No Telegram guests configured.")
+            return EXIT_OK
+        if sub == "add" and len(rest) == 2:
+            guests = manage.telegram_guests_add(s.config_dir, rest[1])
+            print("Telegram guests: " + ", ".join(str(g) for g in guests))
+            return EXIT_OK
+        if sub == "remove" and len(rest) == 2:
+            removed, guests = manage.telegram_guests_remove(s.config_dir, rest[1])
+            print(f"Removed {rest[1]}." if removed else f"Guest {rest[1]} was not in the list.")
+            return EXIT_OK
+        print("usage: chelus telegram guests [list | add USER_ID | remove USER_ID]", file=sys.stderr)
+        return EXIT_CONFIG
+
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        tok_ok, id_ok = manage.telegram_is_configured(s.config_dir)
+        if not (tok_ok and id_ok):
+            print("Telegram isn't configured yet — let's set it up now.", flush=True)
+            if not manage.setup_telegram(s.config_dir):
+                return EXIT_CONFIG
+        if not _has_provider_credentials(s):
+            print("Model provider isn't configured yet — let's set it up now.", flush=True)
+            if cmd_setup(s, argparse.Namespace(section="provider")) != EXIT_OK:
+                return EXIT_CONFIG
+            s = load_settings()
     return telegram.run(s)
 
 
-def cmd_setup(s: Settings, args: argparse.Namespace) -> int:
+def _run_provider_wizard(s: Settings) -> bool:
     from . import codex_auth, setup_wizard
     signed_in = None
 
@@ -439,9 +532,19 @@ def cmd_setup(s: Settings, args: argparse.Namespace) -> int:
             raise codex_auth.AuthError('not signed in')
         return codex_auth.fetch_models(signed_in.access_token)
 
-    return EXIT_OK if setup_wizard.run_wizard(s.config_dir, login=login,
-                                               discover_models=discover,
-                                               stage_auth=lambda tokens: codex_auth.stage_tokens(s, tokens)) is not None else EXIT_CONFIG
+    return setup_wizard.run_wizard(
+        s.config_dir,
+        login=login,
+        discover_models=discover,
+        stage_auth=lambda tokens: codex_auth.stage_tokens(s, tokens),
+    ) is not None
+
+
+def cmd_setup(s: Settings, args: argparse.Namespace) -> int:
+    from . import manage
+    section = getattr(args, "section", None)
+    ok = manage.run_setup_hub(s, section, run_provider_wizard=lambda: _run_provider_wizard(s))
+    return EXIT_OK if ok else EXIT_CONFIG
 
 
 def _discover_codex(s):
@@ -458,17 +561,191 @@ def _discover_codex(s):
 
 def cmd_model(s: Settings, args: argparse.Namespace) -> int:
     from . import setup_wizard
-
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        print("chelus model requires an interactive terminal. Use 'chelus config set model NAME' non-interactively.", file=sys.stderr)
+        return EXIT_CONFIG
     return EXIT_OK if setup_wizard.pick_model_interactive(
         s.config_dir, discover_models=lambda: _discover_codex(s)) is not None else EXIT_CONFIG
+
+
+def cmd_reasoning(s: Settings, args: argparse.Namespace) -> int:
+    from . import setup_wizard
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        print("chelus reasoning requires an interactive terminal. Use 'chelus config set codex_reasoning_effort LEVEL' or 'chelus config set thinking true|false'.", file=sys.stderr)
+        return EXIT_CONFIG
+    return EXIT_OK if setup_wizard.pick_reasoning_interactive(
+        s.config_dir, discover_models=lambda: _discover_codex(s)) is not None else EXIT_CONFIG
+
+
+def cmd_status(s: Settings, args: argparse.Namespace) -> int:
+    from . import manage
+    print(manage.render_status(s))
+    return EXIT_OK
+
+
+def cmd_config(s: Settings, args: argparse.Namespace) -> int:
+    from . import manage
+    act = args.action
+    rest = args.rest
+    if act == "path":
+        print(s.config_dir / "config.toml")
+        return EXIT_OK
+    if act == "list":
+        print(manage.config_list(s))
+        return EXIT_OK
+    if act == "get":
+        if len(rest) != 1:
+            print("usage: chelus config get KEY", file=sys.stderr)
+            return EXIT_CONFIG
+        print(manage.config_get(s, rest[0]))
+        return EXIT_OK
+    if act == "set":
+        if len(rest) < 2:
+            print("usage: chelus config set KEY VALUE", file=sys.stderr)
+            return EXIT_CONFIG
+        updated = manage.config_set(s, rest[0], " ".join(rest[1:]))
+        print(f"{rest[0]} = {manage.config_get(updated, rest[0])}")
+        return EXIT_OK
+    if act == "unset":
+        if len(rest) != 1:
+            print("usage: chelus config unset KEY", file=sys.stderr)
+            return EXIT_CONFIG
+        updated = manage.config_unset(s, rest[0])
+        print(f"{rest[0]} reset to default ({manage.config_get(updated, rest[0])})")
+        return EXIT_OK
+    print(f"unknown config action {act!r}", file=sys.stderr)
+    return EXIT_CONFIG
+
+
+def cmd_env(s: Settings, args: argparse.Namespace) -> int:
+    from . import manage
+    act = args.action
+    rest = args.rest
+    if act == "path":
+        print(s.config_dir / "env")
+        return EXIT_OK
+    if act == "list":
+        keys = manage.env_list(s.config_dir)
+        print("\n".join(keys) if keys else f"No variables saved in {s.config_dir / 'env'}.")
+        return EXIT_OK
+    if act == "set":
+        if not rest:
+            print("usage: chelus env set KEY [VALUE]", file=sys.stderr)
+            return EXIT_CONFIG
+        key = rest[0]
+        if len(rest) >= 2:
+            val = " ".join(rest[1:])
+        elif sys.stdin.isatty() and sys.stdout.isatty():
+            val = manage._prompt_secret(f"Value for {key} (hidden): ")
+        else:
+            print("usage: chelus env set KEY VALUE", file=sys.stderr)
+            return EXIT_CONFIG
+        path = manage.env_set(s.config_dir, key, val)
+        print(f"Saved {key} in {path} (0600).")
+        return EXIT_OK
+    if act == "unset":
+        if len(rest) != 1:
+            print("usage: chelus env unset KEY", file=sys.stderr)
+            return EXIT_CONFIG
+        removed = manage.env_unset(s.config_dir, rest[0])
+        print(f"Removed {rest[0]}." if removed else f"{rest[0]} was not set.")
+        return EXIT_OK
+    print(f"unknown env action {act!r}", file=sys.stderr)
+    return EXIT_CONFIG
+
+
+def cmd_jobs(s: Settings, args: argparse.Namespace) -> int:
+    from . import manage
+    print(manage.jobs_cli(s, args.action, args.job_id))
+    return EXIT_OK
+
+
+def cmd_persona(s: Settings, args: argparse.Namespace) -> int:
+    from . import manage
+    if args.action == "path":
+        print(manage.persona_path_for(s))
+        return EXIT_OK
+    if args.action == "reset":
+        print(manage.persona_reset(s))
+        return EXIT_OK
+    print(manage.persona_show(s))
+    return EXIT_OK
+
+
+def cmd_login(s: Settings, args: argparse.Namespace) -> int:
+    import os
+    from . import codex_auth, manage
+    if args.logout:
+        removed = codex_auth.remove_tokens(s)
+        print(f"Signed out: removed {codex_auth.auth_path(s)}" if removed else "Not signed in (no token file found).")
+        if s.provider == "chatgpt":
+            print("Note: config.toml still has provider = \"chatgpt\"; run 'chelus setup' to switch providers.")
+        return EXIT_OK
+    if args.status:
+        if os.environ.get("CHELUS_CODEX_ACCESS_TOKEN", "").strip():
+            print("ChatGPT/Codex auth: using CHELUS_CODEX_ACCESS_TOKEN from environment.")
+            return EXIT_OK
+        try:
+            tok = codex_auth.load_tokens(s)
+        except Exception as exc:
+            print(f"[login] invalid auth file: {exc}", file=sys.stderr)
+            return EXIT_CONFIG
+        if tok is None:
+            print("Not signed in to ChatGPT/Codex. Run 'chelus login' or 'chelus setup'.")
+            return EXIT_PROVIDER
+        print(f"ChatGPT/Codex auth: {codex_auth.auth_path(s)}")
+        print("  " + codex_auth.token_summary(tok))
+        if s.provider != "chatgpt":
+            print(f"  (active provider in config.toml is currently {s.provider!r})")
+        return EXIT_OK
+    if args.import_path is not None:
+        src = args.import_path.strip() or None
+        try:
+            tok = codex_auth.import_codex_cli_tokens(s, src)
+        except codex_auth.AuthError as exc:
+            print(f"[login] {exc}", file=sys.stderr)
+            return EXIT_CONFIG
+        print(f"Imported ChatGPT/Codex tokens into {codex_auth.auth_path(s)}.")
+        print("  " + codex_auth.token_summary(tok))
+        if not args.no_configure:
+            manage._apply_config_update(s.config_dir, {"profile": "full", "provider": "chatgpt"})
+            print("Provider set to 'chatgpt'. Run 'chelus model' to pick a model.")
+        return EXIT_OK
+
+    try:
+        def display(device):
+            print(f"Open {device.verification_url} and enter code: {device.user_code}", flush=True)
+        tok = codex_auth.login(s, show_device=display, persist=True)
+    except codex_auth.AuthError as exc:
+        print(f"[login] {exc}", file=sys.stderr)
+        return EXIT_PROVIDER
+    print("Signed in to ChatGPT!")
+    print("  " + codex_auth.token_summary(tok))
+    if not args.no_configure:
+        manage._apply_config_update(s.config_dir, {"profile": "full", "provider": "chatgpt"})
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            cmd_model(load_settings(), args)
+            manage.print_ready_summary(load_settings(), extra_hint="Run `chelus` to start chatting, or `/model` anytime to switch.")
+    return EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="chelus", description="Chelus: a small agent that lives on this phone.")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command")
-    sub.add_parser("setup", help="configure a provider interactively")
+    su = sub.add_parser("setup", help="interactive setup (provider, telegram, web, features, skills, env)")
+    su.add_argument("section", nargs="?",
+                    choices=["provider", "model", "auth", "api", "telegram", "web", "search", "brave", "features", "paths", "skills", "env", "menu"],
+                    help="jump directly to a setup section")
+    sub.add_parser("status", aliases=["doctor"], help="show active provider, auth, channels, and capabilities")
     sub.add_parser("model", help="select a model interactively")
+    sub.add_parser("reasoning", help="select reasoning/thinking level interactively")
+    lo = sub.add_parser("login", help="sign in with ChatGPT/Codex (or check status / import / logout)")
+    lo.add_argument("--status", action="store_true", help="show current ChatGPT/Codex sign-in status")
+    lo.add_argument("--import", dest="import_path", nargs="?", const="", default=None,
+                    help="import tokens from ~/.codex/auth.json (or a custom path)")
+    lo.add_argument("--logout", action="store_true", help="remove saved ChatGPT/Codex tokens")
+    lo.add_argument("--no-configure", action="store_true", help="save tokens without changing config.toml")
 
     def session_flags(sp: argparse.ArgumentParser) -> None:
         g = sp.add_mutually_exclusive_group()
@@ -481,7 +758,25 @@ def build_parser() -> argparse.ArgumentParser:
     session_flags(a)
     a.add_argument("--allow-risky", action="store_true", help="let write_file and run_shell run without asking")
     a.add_argument("text", nargs="+")
-    sub.add_parser("telegram", help="run the Telegram bot bridge (answers only the owner)")
+    tg = sub.add_parser("telegram", help="run or configure the Telegram bot bridge")
+    tg.add_argument("action", nargs="?", default="run", choices=["run", "setup", "guests"],
+                    help="run (default; auto-sets up on TTY if needed); setup; guests [list|add ID|remove ID]")
+    tg.add_argument("rest", nargs="*")
+    cfg = sub.add_parser("config", help="inspect or update config.toml settings")
+    cfg.add_argument("action", nargs="?", default="list", choices=["list", "get", "set", "unset", "path"],
+                     help="list (default); get KEY; set KEY VALUE; unset KEY; path")
+    cfg.add_argument("rest", nargs="*")
+    ev = sub.add_parser("env", help="manage integration variables in ~/.config/chelus/env")
+    ev.add_argument("action", nargs="?", default="list", choices=["list", "set", "unset", "path"],
+                    help="list (default, values hidden); set KEY [VALUE]; unset KEY; path")
+    ev.add_argument("rest", nargs="*")
+    jb = sub.add_parser("jobs", help="inspect or stop background shell jobs")
+    jb.add_argument("action", nargs="?", default="list", choices=["list", "log", "kill"],
+                    help="list (default); log JOB_ID; kill JOB_ID")
+    jb.add_argument("job_id", nargs="?")
+    pe = sub.add_parser("persona", help="show, locate, or reset Chelus's persona")
+    pe.add_argument("action", nargs="?", default="show", choices=["show", "path", "reset"],
+                    help="show (default); path; reset (restore built-in default)")
     ap = sub.add_parser("approvals", help="list ordinary tool grants; revoke ID or clear")
     ap.add_argument("rest", nargs="*")
     sub.add_parser("sessions", help="list conversations")
@@ -492,9 +787,10 @@ def build_parser() -> argparse.ArgumentParser:
     sk = sub.add_parser("skills", help="list, review, undo and manage skills")
     sk.add_argument("action", nargs="?", default="list",
                     choices=["list", "view", "pending", "approve", "reject", "undo", "history", "pin", "unpin",
-                             "revoke", "curate"],
+                             "revoke", "curate", "install-starters"],
                     help="list (default); view NAME; pending; approve ID; reject ID; undo NAME (the last change); "
-                         "history [NAME]; pin/unpin NAME (curator); revoke NAME (drop 'always'); curate (run now)")
+                         "history [NAME]; pin/unpin NAME (curator); revoke NAME (drop 'always'); curate (run now); "
+                         "install-starters (copy built-in starter skills)")
     sk.add_argument("name", nargs="?")
     cr = sub.add_parser("cron", help="scheduled jobs: list, add, pause, resume, remove, run, runs")
     cr.add_argument("action", nargs="?", default="list",
@@ -525,14 +821,24 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import manage
     args = build_parser().parse_args(argv)
     if args.command is None:
         args = build_parser().parse_args(["chat", *(argv if argv is not None else sys.argv[1:])])
     handlers = {"chat": cmd_chat, "ask": cmd_ask, "sessions": cmd_sessions, "show": cmd_show,
                 "telegram": cmd_telegram, "usage": cmd_usage, "skills": cmd_skills, "memory": cmd_memory, "notes": cmd_notes,
-                "approvals": cmd_approvals, "cron": cmd_cron, "setup": cmd_setup, "model": cmd_model}
+                "approvals": cmd_approvals, "cron": cmd_cron, "setup": cmd_setup, "model": cmd_model,
+                "reasoning": cmd_reasoning, "status": cmd_status, "doctor": cmd_status,
+                "config": cmd_config, "env": cmd_env, "jobs": cmd_jobs, "persona": cmd_persona, "login": cmd_login}
     try:
-        s = load_settings()
+        try:
+            s = load_settings()
+        except ConfigError:
+            if args.command == "setup":
+                s = Settings()
+            else:
+                raise
+        manage.load_env_file(s.config_dir)
         if (args.command == "chat" and sys.stdin.isatty() and sys.stdout.isatty()
                 and not (s.config_dir / "config.toml").exists()):
             # Preserve legacy key-only installations, including environment-based setups.

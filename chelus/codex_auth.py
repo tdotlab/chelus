@@ -241,6 +241,52 @@ def load_tokens(settings):
         return None
 
 
+def remove_tokens(settings):
+    path = auth_path(settings)
+    if path.exists():
+        path.unlink()
+        return True
+    return False
+
+
+def default_codex_cli_auth_path():
+    codex_home = os.environ.get('CODEX_HOME', '').strip()
+    base = Path(codex_home) if codex_home else (Path.home() / '.codex')
+    return base / 'auth.json'
+
+
+def import_codex_cli_tokens(settings, source_path=None):
+    src = Path(source_path) if source_path else default_codex_cli_auth_path()
+    try:
+        raw = src.read_text(encoding='utf-8')
+    except FileNotFoundError:
+        raise AuthError(f'Codex CLI auth file not found at {src}') from None
+    except OSError as exc:
+        raise AuthError(f'could not read {src}: {exc}') from None
+    try:
+        tokens = parse_tokens_json(raw)
+    except ValueError as exc:
+        raise AuthError(f'invalid Codex auth file {src}: {exc}') from None
+    save_tokens(settings, tokens)
+    return tokens
+
+
+def token_summary(tokens):
+    parts = []
+    if tokens.account_id:
+        parts.append(f'account: {tokens.account_id}')
+    exp = jwt_exp(tokens.access_token)
+    if exp is not None:
+        rem = int(exp - time.time())
+        if rem > 0:
+            parts.append(f'access token expires in {rem // 60}m')
+        else:
+            parts.append('access token expired (will refresh on next request)')
+    if tokens.last_refresh:
+        parts.append(f'last refresh: {tokens.last_refresh}')
+    return ', '.join(parts) if parts else 'tokens present'
+
+
 def save_tokens(settings, tokens):
     with _token_lock(settings):
         _save_tokens_locked(settings, tokens)

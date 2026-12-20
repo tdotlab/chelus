@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import email.utils
+import http.client
 import json
 import random
 import socket
@@ -51,6 +52,12 @@ RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 RETRYABLE_STATUS = frozenset({408, 429})
 
 OnRetry = Callable[[int, int, float, str], None]  # (attempt, max_retries, wait_s, error)
+_STDLIB_URLOPEN = urllib.request.urlopen
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def jittered_backoff(attempt: int, base: float = BACKOFF_BASE_S, cap: float = BACKOFF_MAX_S,
@@ -146,6 +153,54 @@ def chat(
     Never retries 400/401/402/403/404: the same request would fail the same way.
     The wait is a plain sleep, so Ctrl-C still cancels it.
     """
+    if s.provider == "chatgpt":
+        from dataclasses import replace
+        from . import codex_auth, codex_provider
+        safe_settings = replace(s, base_url=codex_provider.CODEX_BASE_URL)
+        def access_token(stale_token=None):
+            attempt = 0
+            while True:
+                try:
+                    if stale_token is None:
+                        return codex_auth.get_valid_access_token(s)
+                    return codex_auth.get_valid_access_token(s, stale_token=stale_token)
+                except codex_auth.AuthError as exc:
+                    # _post hides response details but retains the original exception as context.
+                    cause = exc.__context__ if str(exc) == 'auth request failed or returned invalid JSON' else None
+                    reason = cause.reason if isinstance(cause, urllib.error.URLError) else cause
+                    if isinstance(reason, ssl.SSLCertVerificationError):
+                        err = ProviderError('Codex authentication TLS certificate verification failed')
+                    elif isinstance(cause, (urllib.error.URLError, OSError, http.client.HTTPException)):
+                        err = ProviderError('Codex authentication network error', retryable=True, transient=True)
+                    else:
+                        err = ProviderError('Codex authentication unavailable; run chelus setup')
+                except (ValueError, OSError):
+                    err = ProviderError('Codex authentication unavailable; run chelus setup')
+                except ProviderError as exc:
+                    err = exc
+                if not err.retryable or attempt >= s.api_max_retries:
+                    raise err from None
+                attempt += 1
+                wait = min(err.retry_after, RETRY_AFTER_CAP_S) if err.retry_after is not None else jittered_backoff(attempt)
+                if on_retry is not None:
+                    on_retry(attempt, s.api_max_retries, wait, str(err))
+                sleep(wait)
+
+        def model_call(token):
+            try:
+                return codex_provider.chat(safe_settings, token, messages, tools, max_tokens=max_tokens,
+                                           on_retry=on_retry, sleep=sleep)
+            except (codex_auth.AuthError, ValueError, OSError):
+                raise ProviderError('Codex authentication unavailable; run chelus setup') from None
+
+        token = access_token()
+        try:
+            return model_call(token)
+        except ProviderError as exc:
+            if str(exc) != 'Codex API returned HTTP 401':
+                raise
+            token = access_token(stale_token=token)
+            return model_call(token)
     attempt = 0
     while True:
         try:
@@ -171,14 +226,21 @@ def _chat_once(
 ) -> dict[str, Any]:
     body = json.dumps(build_payload(s, messages, tools, max_tokens)).encode("utf-8")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if api_key:  # a local server may need none
-        headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(s.base_url.rstrip("/") + "/chat/completions", data=body, method="POST",
                                  headers=headers)
+    if api_key:  # a local server may need none; never forward credentials on redirects
+        req.add_unredirected_header("Authorization", f"Bearer {api_key}")
     timed_out = f"model request timed out after {s.request_timeout:g}s"
     deadline = time.monotonic() + s.request_deadline
+    open_timeout = min(s.request_timeout, s.request_deadline)
+    ctx = ssl.create_default_context()
     try:
-        with urllib.request.urlopen(req, timeout=s.request_timeout, context=ssl.create_default_context()) as resp:
+        if urllib.request.urlopen is _STDLIB_URLOPEN:
+            opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ctx))
+            resp_cm = opener.open(req, timeout=open_timeout)
+        else:
+            resp_cm = urllib.request.urlopen(req, timeout=open_timeout, context=ctx)
+        with resp_cm as resp:
             raw = _read_until(resp, deadline, s.request_deadline)
     except urllib.error.HTTPError as e:
         try:
@@ -200,6 +262,8 @@ def _chat_once(
     except ssl.SSLCertVerificationError as e:
         raise ProviderError(f"TLS certificate check failed for {s.base_url}: {getattr(e, 'verify_message', None) or e}. "
                             "Check the phone's date and time.") from None
+    except http.client.HTTPException:
+        raise ProviderError(f"interrupted response talking to {s.base_url}", retryable=True, transient=True) from None
     except OSError as e:
         raise ProviderError(f"network error talking to {s.base_url}: {e}", retryable=True, transient=True) from None
 
@@ -249,19 +313,40 @@ def _chat_once(
 def _read_until(resp: Any, deadline: float, total: float) -> bytes:
     """Read the body, but give up once the whole request has taken longer than `total`.
 
-    urllib's timeout covers each socket read, not the request, so a server trickling a
-    byte at a time could hold the single-threaded bridge forever. read1 returns whatever
-    has arrived, so the deadline is checked between chunks; a check can be late by at most
-    one socket timeout.
+    urllib's timeout covers each socket read, not the request. Cap the socket's
+    timeout by the remaining budget between chunks and reject a late EOF.
     """
     chunks = []
     size = 0
     while True:
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise ProviderError(f"model request took longer than {total:g}s in total",
                                 retryable=True, transient=True)
-        chunk = resp.read1(65536)
+        sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+        deadline_capped = False
+        if sock is not None:
+            previous = sock.gettimeout()
+            deadline_capped = previous is None or remaining <= previous
+            sock.settimeout(min(previous, remaining) if previous is not None else remaining)
+        try:
+            chunk = resp.read1(65536)
+        except (TimeoutError, socket.timeout):
+            if deadline_capped or time.monotonic() >= deadline:
+                raise ProviderError(f"model request took longer than {total:g}s in total",
+                                    retryable=True, transient=True) from None
+            raise
+        except http.client.HTTPException:
+            raise ProviderError("model response was interrupted before completion",
+                                retryable=True, transient=True) from None
+        if time.monotonic() >= deadline:
+            raise ProviderError(f"model request took longer than {total:g}s in total",
+                                retryable=True, transient=True)
         if not chunk:
+            remaining_len = getattr(resp, "length", None)
+            if isinstance(remaining_len, int) and remaining_len > 0:
+                raise ProviderError("model response was interrupted before completion",
+                                    retryable=True, transient=True)
             return b"".join(chunks)
         size += len(chunk)
         if size > RESPONSE_MAX_BYTES:

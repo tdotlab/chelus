@@ -419,6 +419,30 @@ class CompactionUnitTests(unittest.TestCase):
 
 
 class DeadlineTests(unittest.TestCase):
+    def test_deadline_capped_socket_timeout_reports_total_deadline(self):
+        sock = mock.Mock()
+        sock.gettimeout.return_value = 5
+        response = mock.Mock()
+        response.fp.raw._sock = sock
+        response.read1.side_effect = TimeoutError()
+        with mock.patch("chelus.provider.time.monotonic", return_value=10):
+            with self.assertRaisesRegex(provider.ProviderError, "longer than 0.5s in total") as cm:
+                provider._read_until(response, 10.5, 0.5)
+        self.assertTrue(cm.exception.retryable)
+        self.assertTrue(cm.exception.transient)
+        sock.settimeout.assert_called_once_with(0.5)
+
+    def test_shorter_socket_timeout_remains_a_socket_timeout(self):
+        sock = mock.Mock()
+        sock.gettimeout.return_value = 1
+        response = mock.Mock()
+        response.fp.raw._sock = sock
+        response.read1.side_effect = TimeoutError()
+        with mock.patch("chelus.provider.time.monotonic", return_value=10):
+            with self.assertRaises(TimeoutError):
+                provider._read_until(response, 15, 5)
+        sock.settimeout.assert_called_once_with(1)
+
     def test_trickling_response_hits_the_total_deadline(self):
         body = json.dumps(OK_REPLY).encode()
 
@@ -460,6 +484,52 @@ class DeadlineTests(unittest.TestCase):
                 provider.chat(s, "k", [], [], sleep=lambda w: None)
         self.assertTrue(cm.exception.transient)
         self.assertIn("gave up after 1 retries", str(cm.exception))
+
+    def test_truncated_content_length_and_incomplete_read_are_retryable(self):
+        import http.client
+        resp = mock.Mock()
+        resp.fp = None
+        resp.length = 42
+        resp.read1.return_value = b""
+        with self.assertRaises(provider.ProviderError) as cm:
+            provider._read_until(resp, time.monotonic() + 5, 5)
+        self.assertTrue(cm.exception.retryable)
+        self.assertTrue(cm.exception.transient)
+
+        resp2 = mock.Mock()
+        resp2.fp = None
+        resp2.read1.side_effect = http.client.IncompleteRead(b"secret-body")
+        with self.assertRaises(provider.ProviderError) as cm:
+            provider._read_until(resp2, time.monotonic() + 5, 5)
+        self.assertTrue(cm.exception.retryable)
+        self.assertTrue(cm.exception.transient)
+        self.assertNotIn("secret-body", str(cm.exception))
+
+    def test_redirect_never_forwards_authorization_header(self):
+        received = []
+
+        def target(h):
+            received.append(dict(h.headers))
+            h.send_response(200)
+            h.end_headers()
+            h.wfile.write(json.dumps(OK_REPLY).encode())
+
+        target_srv = FakeServer(target)
+        def redirector(h):
+            h.send_response(302)
+            h.send_header("Location", target_srv.url + "/stolen")
+            h.end_headers()
+        redirect_srv = FakeServer(redirector)
+        try:
+            s = Settings(base_url=redirect_srv.url, request_timeout=5, request_deadline=5, api_max_retries=0)
+            with mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}):
+                with self.assertRaises(provider.ProviderError) as cm:
+                    provider.chat(s, "fake-secret-key", [{"role": "user", "content": "hi"}], [])
+            self.assertFalse(cm.exception.retryable)
+            self.assertEqual(received, [])
+        finally:
+            redirect_srv.close()
+            target_srv.close()
 
 
 if __name__ == "__main__":

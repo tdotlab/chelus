@@ -62,6 +62,7 @@ class Settings:
     # Where the key comes from: this environment variable, else this file in config_dir.
     api_key_env: str = "DEEPSEEK_API_KEY"
     api_key_file: str = "deepseek.key"
+    codex_auth_file: str = "codex_auth.json"
     # DeepSeek's thinking switch; on the local profile, llama-server's (Qwen's enable_thinking).
     thinking: bool = False
     reasoning_effort: str = "high"  # DeepSeek's default; used only when thinking is enabled
@@ -200,10 +201,12 @@ def load_settings() -> Settings:
     apply_profile(s, set(data))
     if s.skill_approval not in ("ask", "off"):
         raise ConfigError(f"skill_approval in {path} must be \"ask\" or \"off\"")
-    if s.provider not in ("deepseek", "openai"):
-        raise ConfigError(f"provider in {path} must be \"deepseek\" or \"openai\"")
+    if s.provider not in ("deepseek", "openai", "chatgpt"):
+        raise ConfigError(f"provider in {path} must be \"deepseek\", \"openai\" or \"chatgpt\"")
     if not s.api_key_file or Path(s.api_key_file).name != s.api_key_file:
         raise ConfigError(f"api_key_file in {path} must be a plain file name in {s.config_dir}")
+    if not s.codex_auth_file or Path(s.codex_auth_file).name != s.codex_auth_file or s.codex_auth_file in ('.', '..'):
+        raise ConfigError(f"codex_auth_file in {path} must be a plain file name in {s.config_dir}")
     if s.reasoning_effort not in ("low", "high", "max"):
         raise ConfigError(f"reasoning_effort in {path} must be \"low\", \"high\" or \"max\"")
     if s.notes_dir.strip():
@@ -236,6 +239,8 @@ def apply_profile(s: Settings, given: set[str]) -> None:
 def load_api_key(s: Settings) -> str:
     """Env var wins, then the key file. Never logged or printed. The local profile may run
     without a key (llama-server needs none unless started with --api-key): "" then."""
+    if s.provider == "chatgpt":
+        return ""  # Codex credentials are acquired at request time.
     key = os.environ.get(s.api_key_env, "").strip() if s.api_key_env else ""
     if key:
         return key

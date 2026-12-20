@@ -16,6 +16,7 @@ EXIT_OK, EXIT_PROVIDER, EXIT_CONFIG, EXIT_INTERRUPT = 0, 1, 2, 130
 CHAT_HINT = "/help lists the commands, /new starts fresh, Ctrl-C cancels a reply, Ctrl-D quits"
 CHAT_HELP = """Commands:
   /new            start a fresh conversation
+  /model          select a model
   /learn [what]   turn something into a skill
   /memory         show what Chelus remembers
   /notes          the notes folder
@@ -149,6 +150,14 @@ def cmd_chat(s: Settings, args: argparse.Namespace) -> int:
                 continue
             if line == "/help":
                 print(CHAT_HELP)
+                continue
+            if line == "/model":
+                if cmd_model(s, args) == EXIT_OK:
+                    s = load_settings()
+                    agent.s = s
+                    _say(f"model: {s.model}", "dim")
+                else:
+                    _say("[model selection cancelled]", "dim")
                 continue
             if line == "/approvals" or line.startswith("/approvals "):
                 print(approval.manage(store, line[len("/approvals"):]))
@@ -406,10 +415,50 @@ def cmd_telegram(s: Settings, args: argparse.Namespace) -> int:
     return telegram.run(s)
 
 
+def cmd_setup(s: Settings, args: argparse.Namespace) -> int:
+    from . import codex_auth, setup_wizard
+    signed_in = None
+
+    def login():
+        nonlocal signed_in
+        def display(device):
+            print(f"Open {device.verification_url} and enter code: {device.user_code}", flush=True)
+        signed_in = codex_auth.login(s, show_device=display, persist=False)
+        return signed_in
+
+    def discover():
+        if signed_in is None:
+            raise codex_auth.AuthError('not signed in')
+        return codex_auth.fetch_models(signed_in.access_token)
+
+    return EXIT_OK if setup_wizard.run_wizard(s.config_dir, login=login,
+                                               discover_models=discover,
+                                               stage_auth=lambda tokens: codex_auth.stage_tokens(s, tokens)) is not None else EXIT_CONFIG
+
+
+def cmd_model(s: Settings, args: argparse.Namespace) -> int:
+    from . import codex_auth, setup_wizard
+
+    def discover():
+        token = codex_auth.get_valid_access_token(s)
+        try:
+            return codex_auth.fetch_models(token)
+        except codex_auth.AuthError as exc:
+            if getattr(exc, "status", None) != 401:
+                raise
+            token = codex_auth.get_valid_access_token(s, stale_token=token)
+            return codex_auth.fetch_models(token)
+
+    return EXIT_OK if setup_wizard.pick_model_interactive(
+        s.config_dir, discover_models=discover) is not None else EXIT_CONFIG
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="chelus", description="Chelus: a small agent that lives on this phone.")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command")
+    sub.add_parser("setup", help="configure a provider interactively")
+    sub.add_parser("model", help="select a model interactively")
 
     def session_flags(sp: argparse.ArgumentParser) -> None:
         g = sp.add_mutually_exclusive_group()
@@ -471,9 +520,18 @@ def main(argv: list[str] | None = None) -> int:
         args = build_parser().parse_args(["chat", *(argv if argv is not None else sys.argv[1:])])
     handlers = {"chat": cmd_chat, "ask": cmd_ask, "sessions": cmd_sessions, "show": cmd_show,
                 "telegram": cmd_telegram, "usage": cmd_usage, "skills": cmd_skills, "memory": cmd_memory, "notes": cmd_notes,
-                "approvals": cmd_approvals, "cron": cmd_cron}
+                "approvals": cmd_approvals, "cron": cmd_cron, "setup": cmd_setup, "model": cmd_model}
     try:
         s = load_settings()
+        if (args.command == "chat" and sys.stdin.isatty() and sys.stdout.isatty()
+                and not (s.config_dir / "config.toml").exists()):
+            # Preserve legacy key-only installations, including environment-based setups.
+            try:
+                load_api_key(s)
+            except ConfigError:
+                if cmd_setup(s, args) != EXIT_OK:
+                    return EXIT_CONFIG
+                s = load_settings()
         return handlers[args.command](s, args)
     except ConfigError as e:
         print(f"[config] {e}", file=sys.stderr)

@@ -18,7 +18,7 @@ The project adapts ideas from [Hermes Agent](https://github.com/NousResearch/her
 
 ## Requirements
 
-- [Termux](https://termux.dev/) with Python 3.11 or newer (tested with 3.14.8 on armv8l).
+- [Termux](https://termux.dev/) with Python 3.11 or newer (tested with 3.14.8 on armv8l), or iSH with Alpine Linux and Python 3.11 or newer (experimental; not yet device-verified).
 - An API key for model inference: DeepSeek by default, or any OpenAI-compatible API (see [Configuration](#configuration)). The experimental [local profile](docs/LOCAL.md) needs none, but needs llama.cpp and a model file on the phone.
 - Optional for the `battery_status` tool: the Termux `termux-api` package and the Termux:API app.
 
@@ -32,6 +32,23 @@ Run in Termux:
 git clone https://github.com/ClankClub/chelus.git ~/chelus
 ln -sf ~/chelus/chelus.sh "$PREFIX/bin/chelus"
 ```
+
+### iSH (experimental)
+
+In iSH, install Alpine's Python and Git, then clone and install the Linux launcher:
+
+```sh
+apk update && apk add python3 git
+python3 --version  # requires 3.11 or newer
+git clone https://github.com/ClankClub/chelus.git ~/chelus
+sh ~/chelus/scripts/install-ish.sh
+export PATH="$HOME/.local/bin:$PATH"
+chelus --help
+```
+
+The installer creates `~/.local/bin/chelus` as a symlink into the checkout and refuses to replace an existing file or link. Keep the checkout in place. It does not edit shell startup files; add the `export PATH` line to your shell profile yourself if desired. If Alpine's Python is older than 3.11, update the iSH Alpine installation first. This path has not been verified on an iSH device; Termux-specific integrations such as Termux:API and Termux:Boot do not apply. No pip packages are required.
+
+### API key
 
 Store your DeepSeek API key in a user-readable-only file:
 

@@ -39,7 +39,9 @@ for line in (usr / "SYMLINKS.txt").read_text().splitlines():
 server = "packages-cf.termux.dev"
 hosts = Path("/tmp/chelus-hosts")
 hosts.write_text(f"127.0.0.1 localhost\n{socket.gethostbyname(server)} {server}\n")
-subprocess.run(["chown", "-R", "1000:1000", str(root)], check=True)
+cache = Path("/tmp/chelus-cache").resolve()  # Android makes this one for every app.
+cache.mkdir()
+subprocess.run(["chown", "-R", "1000:1000", str(root), str(cache)], check=True)
 
 env = {"HOME": f"{FILES}/home", "PREFIX": f"{FILES}/usr", "PATH": f"{FILES}/usr/bin", "TMPDIR": f"{FILES}/usr/tmp",
        "LANG": "en_US.UTF-8", "TERM": "dumb", "ANDROID_ROOT": "/system", "ANDROID_DATA": "/data",
@@ -51,6 +53,7 @@ def run(name, command, want=""):
     options = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
     r = subprocess.run(["docker", "run", "--rm", "--platform", {"aarch64": "linux/arm64", "arm": "linux/arm/v7"}[arch],
                         "--security-opt", "seccomp=unconfined", "-u", "1000:1000", "-v", f"{root}:{FILES}",
+                        "-v", f"{cache}:/data/data/com.chelus/cache",
                         "-v", f"{hosts}:/system/etc/hosts:ro", *options, "--entrypoint", f"{FILES}/usr/bin/bash",
                         f"termux/termux-docker:{arch}", "-c", "cd; " + command],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)

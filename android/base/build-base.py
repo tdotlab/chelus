@@ -194,6 +194,12 @@ def main(arch, out):
             to.write_bytes(f.read_bytes())
             to.chmod(0o700 if f.read_bytes().startswith(b"#!") else 0o600)
 
+    # One fast address for everyone. Without a choice, pkg first tries some eighty servers one by one.
+    mirrors = f"/data/data/{NEW.decode()}/files/usr/etc/termux/mirrors/default"
+    if not (prefix / "etc/termux/mirrors/default").is_file():
+        sys.exit("termux-tools has no default mirror any more")
+    (prefix / "etc/termux/chosen_mirrors").symlink_to(mirrors)
+
     links, runs, total, files = [], [], 0, 0
     with zipfile.ZipFile(out / "base.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         left = []

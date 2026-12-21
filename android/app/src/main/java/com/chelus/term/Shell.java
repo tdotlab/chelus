@@ -132,12 +132,19 @@ public final class Shell implements TerminalSessionClient, Chelus.Commands {
     /** The shell's folder as a full path. */
     public String folder() { return folder.isEmpty() ? home.getPath() : folder; }
 
+    /** Only the last two folders of a deep path, the way bash's prompt here does it. */
+    static String trim(String path) {
+        String start = path.startsWith("~/") ? "~/" : "/", rest = path.startsWith("~/") ? path.substring(2) : path.substring(1);
+        int last = rest.lastIndexOf('/'), cut = last < 0 ? -1 : rest.lastIndexOf('/', last - 1);
+        return cut < 0 ? path : (start.equals("/") ? "" : start) + ".../" + rest.substring(cut + 1);
+    }
+
     /** A path the way a person reads it, with the home folder as "~". */
     public String shown(String path) {
         // Android has two names for the app's folder. A process may report either.
         String h = home.getPath(), p = path.replaceFirst("^/data/user/0/", "/data/data/");
         h = h.replaceFirst("^/data/user/0/", "/data/data/");
-        return p.equals(h) ? "~" : p.startsWith(h + "/") ? "~" + p.substring(h.length()) : path;
+        return p.equals(h) ? "~" : p.startsWith(h + "/") ? trim("~" + p.substring(h.length())) : trim(path);
     }
 
     private final Handler later = new Handler(Looper.getMainLooper());

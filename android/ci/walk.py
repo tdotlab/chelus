@@ -96,7 +96,7 @@ def private(path):
 
 def ask_shell(name, command, wait=30):
     """Runs a command in the app's terminal and returns what it printed. Fails if it failed."""
-    enter(f"({command}) >~/{name}.txt 2>&1; echo exit $? >>~/{name}.txt")
+    enter(f"({command}) 2>&1 | tee ~/{name}.txt; echo exit ${{PIPESTATUS[0]}} >>~/{name}.txt")
     end = time.time() + wait
     said = ""
     while time.time() < end:
@@ -273,7 +273,7 @@ def terminal():
     enter("clear")
     enter("uname -sm")
     enter("cd $PREFIX/etc; ls | head -5")
-    see("files/usr/etc")
+    see("bash  .../usr/etc")
     type_("echo half typed")
     time.sleep(.8)
     shot("terminal")
@@ -293,11 +293,10 @@ def terminal():
     enter("cd")
     see("bash  ~")
     memory("with the terminal")
-    enter("clear; pkg install -y jq")
-    time.sleep(12)
-    shot("terminal-install")
-    ask_shell("install", "command -v jq || pkg install -y jq; echo '{\"a\": 41}' | jq '.a + 1'; dpkg -s jq | head -3; "
+    enter("clear")
+    ask_shell("install", "pkg install -y jq; echo '{\"a\": 41}' | jq '.a + 1'; "
                          "! grep -rl com.termux $PREFIX/bin/jq $PREFIX/lib/libjq.so", 240)
+    shot("terminal-install")
     enter("clear")
     tap("ask about this")
     see("Terminal,")

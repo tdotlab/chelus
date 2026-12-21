@@ -10,7 +10,7 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
 
 | Edition | Location | Role | Current footprint / verification |
 | --- | --- | --- | --- |
-| **Chelus** (Rust) | Repository root (`src/`) | Flagship, active development | ~8–9 MB RAM reported in testing; 30/30 `cargo test` unit + integration tests (0 warnings) and real-PTY CLI smoke verified on Debian 12 Linux |
+| **Chelus** (Rust) | Repository root (`src/`) | Flagship, active development | ~8–9 MB RAM reported in testing; 75/75 `cargo test` unit + integration tests (0 warnings) and real-PTY CLI smoke verified on Debian 12 Linux |
 | **Chelus Legacy** (Python 3.11+) | [`legacy/`](../legacy/README.md) | Frozen zero-compile fallback | Stdlib-only; verified on Galaxy A10e (32-bit Termux), Debian 12 Linux (666-test suite), and iPad iSH Alpine (`ask`, `chat`, sleep/wait fixes) |
 
 ## 1.0 checklist (flagship Rust)
@@ -32,6 +32,15 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
   - End-to-end binary smoke and real-PTY `chelus telegram setup` interactive flow passed without errors.
   - Bare `chelus notes`, `chelus cron run` for `--no-agent` jobs (no API key required), custom URL validation, and `login --status`/`--logout` verified.
 - **Not yet verified on device (Rust):** live Telegram interactive cards, Termux `aarch64` and `armv7` release binaries, multi-day unattended bridge/cron operation, and native Windows builds (Unix-only calls currently remain).
+
+## Android app back end (`chelus app`)
+
+Added 2026-12-21. [APP_PROTOCOL.md](APP_PROTOCOL.md) describes it; the app itself lives in `android/`.
+
+- **Mocked tests:** 45 end-to-end tests in `tests/app/` drive the real process over its pipe against a mock model server: streaming (chat completions and Codex), steps, approvals (double answers, expiry, restarts, changed files), stop, typed errors, jobs, storage, packages with a stand-in `apt`, unpacking a base, sign-in, keys, memory, notes, and skills. 44 of them also passed on static ARMv7 and ARM64 builds under `qemu-user`; the last one has Chelus start itself again, which `qemu-user` can't do.
+- **GitHub Actions** (`chelus-android.yml`) runs all tests, builds `arm64-v8a` and `armeabi-v7a` with the NDK, and tries both on an emulated Android 11 phone with `scripts/try-on-android.py`.
+- **Size and memory** (static musl, `profile.release`, against the commit before): ARM64 4.78 → 5.01 MiB, ARMv7 4.64 → 4.90 MiB. On x86_64 `chelus app` idles at 5.4 MB RSS (0.6 MB of its own) and reaches 6.1 MB after turns with three tools; idle terminal chat went from 5.2 to 5.7 MB, nearly all of it the larger program file.
+- **Not yet verified:** a real phone, a real model account, a real Termux bootstrap, a real `apt`, and jobs through a night of Doze.
 
 ## Chelus Legacy (frozen Python) verification
 

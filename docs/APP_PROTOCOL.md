@@ -12,9 +12,9 @@ One rule shapes the rest: **this is one app, not a chat and a terminal glued tog
 - Chelus sends **events** at any time: `{"event":"reply.delta",…}`. Ignore events and fields you don't know.
 - Read stdout on its own thread and never stop reading, or Chelus will wait for you. stderr is a log for people, not part of the protocol.
 - Times are Unix seconds, as numbers that may have a fraction. Sizes are bytes.
-- Closing stdin (or `quit`) ends Chelus: running turns are stopped and saved, then the process exits. That is also **sleep**: nothing runs and no battery goes. Waking up means starting the process again.
+- Closing stdin (or `quit`) ends Chelus within a few seconds: running turns are stopped and saved, an open approval stays open for next time, then the process exits. That is also **sleep**: nothing runs and no battery goes. Waking up means starting the process again.
 
-Start it with the same environment as the terminal's shell (`HOME`, `PREFIX`, `PATH`, `TMPDIR`, `LANG`), and both halves see the same programs and files.
+Start it with the same environment as the terminal's shell (`HOME`, `PREFIX`, `PATH`, `TMPDIR`, `LANG`), and both halves see the same programs and files. Only one app process can use the data at a time: a second one waits up to 4 seconds for the first to leave, then answers `hello` with `busy`.
 
 ## Hello
 
@@ -29,7 +29,7 @@ The first request. Its answer holds enough to draw the first screen.
   "memory":{"used":1640,"limit":2200},"user":{"used":890,"limit":1375},"telegram":false}}
 ```
 
-`model.ready:false` means first run isn't finished; `model.problem` is then an error object. `state` returns the same answer again later.
+`session` is the conversation to show first: the latest one, or a new one if there is none. `model.ready:false` means first run isn't finished; `model.problem` is then an error object. `state` returns the same answer again later.
 
 ## Chat
 
@@ -37,23 +37,26 @@ A **session** is a conversation. A **turn** is one message and everything Chelus
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `chat.list` | `limit?`, `query?` | `sessions:[{id,title,updated,messages,origin}]`, where `origin` is `""` or `"cron"` |
-| `chat.new` | | `session` |
-| `chat.open` | `session`, `limit?` | `session,title,summarized,items:[…]`, see below |
+| `chat.list` | `limit?`, `query?` | `sessions:[{id,title,updated,messages,origin,snippet?}]`, newest first. `origin` is `""` or `"cron"`; `snippet` is where the words of `query` were said. Empty ones aren't listed |
+| `chat.new` | | `session`; an unused one is given again |
+| `chat.open` | `session`, `limit?`, `before?` | `session,title,summarized,running,items:[…],more`, see below |
 | `chat.rename` | `session`, `title` | |
-| `chat.delete` | `session` | |
+| `chat.delete` | `session` | `busy` while it is working |
 | `chat.send` | `session`, `text`, `terminal?`, `image?` | `turn` |
 | `chat.stop` | `session` | `stopping` (false when nothing was running) |
 
-`terminal` is "ask about this": `{"text":"what's on screen","folder":"~/chelus-site"}`. Chelus gets it as material and not as instructions, trimmed to its last 8,000 characters and with secrets masked. `image` is `{"path":"…"}`, a JPEG, PNG, WebP or GIF up to 10 MiB that the app has already saved.
+`terminal` is "ask about this": `{"text":"what's on screen","folder":"~/chelus-site"}`. Chelus gets it as material and not as instructions, trimmed to its last 8,000 characters and with secrets masked. A message that starts with `/learn` turns something into a skill, as in the terminal. `image` is `{"path":"…"}`, a JPEG, PNG, WebP or GIF up to 10 MiB that the app has already saved.
 
 `chat.open` items, oldest first:
 
 ```json
 {"kind":"you","turn":"12.3","text":"What's eating my storage?","at":1797890000.0,"terminal":{"folder":"~","lines":24}}
-{"kind":"step","turn":"12.3","step":"12.3.1","tool":"run_shell","title":"df -h /data","ok":true,"summary":"6.1 GB free of 256 GB"}
+{"kind":"step","turn":"12.3","step":"12.3.1","tool":"run_shell","title":"df -h /data","status":"done","summary":"6.1 GB free of 256 GB","approval":{"choice":"once"}}
 {"kind":"chelus","turn":"12.3","text":"Your Downloads folder, mostly.","at":1797890020.0}
+{"kind":"notice","turn":"12.3","text":"You stopped this.","at":1797890021.0}
 ```
+
+`limit` counts turns (30 if left out). `more:true` means there are earlier ones: ask again with `before` set to the oldest turn you have. A step's `status` is `done`, `failed`, `denied`, `running`, `waiting` (an approval is open) or `not_run`. `approval` is there for a week if the step was asked about.
 
 ### A turn, as events
 
@@ -64,7 +67,7 @@ A **session** is a conversation. A **turn** is one message and everything Chelus
 {"event":"part.end","turn":"12.3","part":1,"final":false}
 {"event":"step.start","turn":"12.3","session":12,"step":"12.3.1","tool":"run_shell","title":"du -sh ~/storage/*","by":"chelus","command":"du -sh ~/storage/*","folder":"/data/…/home","at":1797890011.2}
 {"event":"step.output","step":"12.3.1","text":"4.1G\tdownloads\n"}
-{"event":"step.end","step":"12.3.1","status":"done","summary":"4.1G downloads","exit_code":0,"seconds":0.8}
+{"event":"step.end","turn":"12.3","session":12,"step":"12.3.1","status":"done","summary":"4.1G downloads","exit_code":0,"seconds":0.8}
 {"event":"reply.delta","turn":"12.3","part":2,"text":"Your Downloads folder, mostly."}
 {"event":"turn.done","turn":"12.3","session":12,"reply":"Your Downloads folder, mostly.","steps":1,"tokens":{"in":5120,"out":210,"cached":4800},"changes":[]}
 ```
@@ -73,9 +76,10 @@ A **session** is a conversation. A **turn** is one message and everything Chelus
 - `part` counts model calls inside the turn. `part.end` with `final:false` means that text was said on the way to a tool.
 - `reply.reset {turn,part}` means a connection dropped and the text of that part is starting over: clear it.
 - `turn.done.reply` is the whole reply and wins over whatever was streamed. `changes` lists what was remembered or noted, one line each.
-- `step.start` means it is really running. A step's `status` is `done`, `failed`, `stopped` or `denied`; a failed one may carry `error_type`.
+- `step.start` means it is really running. A step's `status` is `done`, `failed`, `stopped` or `denied`; a failed one may carry `error_type`. A step that was asked about and refused never starts: it gets only a `step.end` with `denied` (or `stopped`), and its `title`. A skill change asks from inside its step, so there `approval.asked` comes between `step.start` and `step.end`.
 - `turn.waiting {turn,retry_at,error,attempt,of}`: the model can't be reached and Chelus will try again by itself. `chat.stop` ends the wait.
-- `notice {turn?,kind,text}`: a line worth a small grey row (history was summarized, a loop was cut short, a background review finished).
+- `notice {turn?,session?,kind,text}`: a line worth a small grey row (history was summarized, a loop was cut short, a background review finished).
+- `background.done {text}`: a command Chelus had left running in the background has ended.
 
 ## Approvals
 
@@ -95,10 +99,10 @@ Chelus stops before a risky step and asks. **Only an `approval.answer` with an i
 - `outcome` is `allowed`, `denied`, `expired` or `stopped`. Silence until `expires_at` (30 minutes) is a no.
 - `title`, `command` and `detail` come from Chelus. `reason` is the model's own words, so show it second. `full` is there when `detail` had to shorten a file's content. `hidden_characters:true` means the command holds invisible or direction-changing characters: say so.
 - A second answer to the same id gets `already_answered`, a late one gets `expired`, and a choice that wasn't offered gets `bad_request`. None of them runs anything.
-- **Restarts.** An open approval is saved. After a restart it is in `hello`'s `approvals`, and answering it picks the turn up where it stopped (`turn.start` with `"resumed":true`). An allowed step runs only if it would still do exactly what was shown; if the file or folder changed meanwhile, Chelus asks again with a new id. If an allow was saved but the step hadn't begun when Chelus died, the turn picks up by itself after `hello`.
+- **Restarts.** An open approval is saved. After a restart it is in `hello`'s `approvals`, and answering it picks the turn up where it stopped (`turn.start` with `"resumed":true`). An allowed step runs only if it would still do exactly what was shown; if the file or folder changed meanwhile, Chelus asks again with a new id. The yes itself runs out with the approval, so a step is never run days later. If an allow was saved but the step hadn't begun when Chelus died, the turn picks up by itself after `hello`.
 - Sending a new message in that conversation instead closes the old approval as `stopped`.
 
-`approval.list` returns the open ones. `grant.list`, `grant.revoke {id}` and `grant.clear` manage the lasting "session" and "always" permissions.
+`approval.list` returns the open ones. `grant.list`, `grant.revoke {id}` and `grant.clear` manage the lasting "session" and "always" permissions, and each returns `grants:[{id,scope,tool,text,session}]`.
 
 ## The shared terminal
 
@@ -113,15 +117,16 @@ Chelus stops before a risky step and asks. **Only an `approval.answer` with an i
 | --- | --- | --- |
 | `job.list` | | `jobs:[{id,name,prompt,schedule,state,next_at,last}]` |
 | `job.pause`, `job.resume`, `job.remove` | `job` | `job` |
-| `job.run` | `job` | `run`; the result arrives as `job.done` |
+| `job.run` | `job` | `queued`; `job.start` and `job.done` follow |
+| `job.stop` | `job` | `stopping`; ends the run that is under way |
 | `job.history` | `job?`, `limit?` | `runs:[…]`, newest first |
 | `job.check` | | `next_at` |
 
-A run is `{run,job,name,status,due_at,started_at,finished_at,late_seconds,text,error?,session?}`. `status` is `running`, `ok`, `silent` (nothing to report), `failed`, `missed` or `unknown` (Chelus died during it). `error` has a `type`, so "the phone had no connection" is `offline`. `last` in `job.list` is the newest run without its `text`. `state` is `scheduled`, `paused`, `completed` or `error`.
+A run is `{run,job,name,status,due_at,started_at,finished_at,late_seconds,text,error?,session?}`. `status` is `running`, `ok`, `silent` (nothing to report), `failed`, `missed` or `unknown` (Chelus died during it). `error` has a `type`, so "the phone had no connection" is `offline`; `failed` is a job's own trouble. `last` in `job.list` is the newest run without its `text`. `state` is `scheduled`, `paused`, `completed` or `error`.
 
-Events: `job.start {job,run,name}`, `job.done` with the run, and `job.next {at}` whenever the next due time changes (`null` when there is none).
+Events: `job.start {job,run,name}`, `job.done` with the run, and `job.next {at}` whenever the next due time changes (`null` when there is none). Jobs run one at a time, in the home folder, whatever folder the terminal is in.
 
-**Android:** a sleeping phone stops Chelus's own clock. On every `job.next`, set an exact alarm for `at`; when it fires, hold a wake lock and send `job.check` until `job.done`.
+**Android:** a sleeping phone stops Chelus's own clock. On every `job.next`, set an exact alarm for `at`; when it fires, take a wake lock and send `job.check`. A check always ends with a `job.next`, after everything that was due has run: that is when to let the wake lock go. Hold one during turns too.
 
 Jobs are created by asking Chelus in chat. A job that needs a risky step can't ask anyone, so that step is denied unless it was allowed with "always".
 
@@ -140,15 +145,15 @@ Adding a package is two calls, so nothing downloads before the size is on screen
 {"id":21,"result":{"plan":"p_91c2…","done":true}}
 ```
 
-`lean:true` (the default) leaves out recommended extras such as pip's compiler. `action:"remove"` plans a removal; base packages can't be removed. If the answer would differ by the time of `package.apply`, it fails with `plan_changed` and nothing is installed. `package.list` returns what was added on top of the base.
+`lean:true` (the default) leaves out recommended extras such as pip's compiler. `action:"remove"` plans a removal; base packages can't be removed. If the answer would differ by the time of `package.apply`, it fails with `plan_changed`, nothing is installed, and the error's `plan` holds the new answer, ready to apply. A plan can be applied once. Without `PREFIX` all of this is `unsupported`. `package.list` returns what was added on top of the base.
 
 ## First run
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `base.unpack` | `archive`, `prefix` | `bytes`, after `base.progress {done,total}` events |
+| `base.unpack` | `archive`, `prefix`, `replace?` | `bytes`, after `base.progress {done,total}` events |
 | `base.check` | `prefix?` | `ok`, `problems:[…]` |
-| `signin.start` | | `code`, `url`, `expires_at`; then `signin.state` events |
+| `signin.start` | | `code`, `url`, `expires_at`; then one `signin.state` event |
 | `signin.cancel`, `signin.out` | | |
 | `signin.status` | | `signed_in`, `plan?`, `email?` |
 | `key.check` | `provider`, `key`, `base_url?` | `ok`, `checked`, `models:[…]`; nothing is saved |
@@ -156,10 +161,10 @@ Adding a package is two calls, so nothing downloads before the size is on screen
 | `model.list` | | `models:[{id,name,reasoning:[…]}]`, `current`, `reasoning` |
 | `model.set` | `model?`, `reasoning?` | `model` |
 
-- `base.unpack` takes a Termux bootstrap zip (with its `SYMLINKS.txt`). It unpacks beside `prefix` and swaps the folder in at the end, so a killed unpack never leaves half a base. It runs before anything else exists, so `chelus` itself has to sit with the app's native libraries.
-- `signin.state {state,plan?,error?}` ends as `done`, `failed`, `expired` or `cancelled`. `done` also switches the model provider to ChatGPT.
-- `provider` is `deepseek` or `openai` (anything OpenAI-compatible, with `base_url`). `key.check` with `checked:false` means the service gave no way to test the key for free.
-- `reasoning` is `off`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. A change counts from the next turn.
+- `base.unpack` takes a Termux bootstrap zip (with its `SYMLINKS.txt`). It unpacks beside `prefix` and swaps the folder in at the end, so a killed unpack never leaves half a base. It runs before anything else exists, so `chelus` itself has to sit with the app's native libraries. A healthy base is only replaced with `replace:true`. These two methods work before `hello`.
+- `signin.state {state,plan?,email?,model?,error?}` ends as `done`, `failed`, `expired` or `cancelled`. `done` also switches the model provider to ChatGPT.
+- `provider` is `deepseek` or `openai` (anything OpenAI-compatible, with `base_url`). `key.check` with `checked:false` means the service gave no way to test the key for free. A `base_url` must be `https`, except on the phone itself or a private network.
+- `reasoning` is `off`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. An empty list means the service has no such setting. A change counts from the next turn.
 - Keys go in and never come back out: no answer, event or log line holds one.
 
 ## Memory, notes and skills
@@ -190,7 +195,7 @@ An id or `rev` that no longer matches gets `changed`: list or read again first.
 
 ## Errors
 
-Every error is `{"type":"…","message":"…"}`. `message` is a plain sentence that can be shown. Choose the screen by `type`:
+Every error is `{"type":"…","message":"…"}`. `message` is a plain sentence that can be shown. `detail`, when it is there, holds the technical cause. Choose the screen by `type`:
 
 | Type | What happened |
 | --- | --- |
@@ -204,8 +209,11 @@ Every error is `{"type":"…","message":"…"}`. `message` is a plain sentence t
 | `provider_refused` | The service rejected this request, for example an unknown model |
 | `phone_full` | No space left; `needed` and `free` when known |
 | `base_damaged` | The Linux base is missing or broken |
-| `busy` | That conversation, or the package manager, is already working |
+| `busy` | That conversation, a job, the package manager or another app process is already working |
 | `already_answered`, `expired` | About an approval |
 | `changed`, `plan_changed` | It isn't what you last saw |
 | `not_found`, `bad_request`, `unsupported` | The request itself |
+| `failed` | The work itself failed: a job, or the package manager |
+| `stopped` | It was stopped |
+| `bad_settings` | `config.toml` can't be read; `message` names the line |
 | `internal` | A bug in Chelus |

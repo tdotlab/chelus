@@ -92,6 +92,7 @@ public final class Shell implements TerminalSessionClient, Chelus.Commands {
         List<String> env = base.env();
         if (base.state() == Base.State.READY) {
             name = "bash";
+            env.add("PS1=\\[\\e[32m\\]\\w\\[\\e[0m\\] \\$ ");
             session = new TerminalSession(base.prefix + "/bin/bash", home.getPath(), new String[]{"-bash"},
                     env.toArray(new String[0]), 4000, this);
             return session;

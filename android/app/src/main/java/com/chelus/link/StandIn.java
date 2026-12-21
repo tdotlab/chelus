@@ -420,7 +420,7 @@ public final class StandIn implements Link {
                     String text = r.optString("text");
                     int at = text.toLowerCase(java.util.Locale.ROOT).indexOf(q);
                     if (at < 0) continue;
-                    snippet = shorten(text.substring(Math.max(0, at - 12)).replace('\n', ' '), 60);
+                    snippet = shorten(text.substring(Math.max(0, at - 12)).replace('\n', ' ').replaceAll("[*`#]+", ""), 60);
                     break;
                 }
                 if (snippet.isEmpty()) continue;

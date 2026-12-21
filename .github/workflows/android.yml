@@ -84,11 +84,14 @@ jobs:
 
   phones:
     needs: build
+    name: ${{ matrix.part }} on ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
+        part: [chat, terminal]
+        name: [small-android-11, big-android-15]
         include:
           - {name: small-android-11, api: 30, target: default, size: 720x1520, density: 280, ram: 2048M}
           - {name: big-android-15, api: 35, target: google_apis, size: 1170x2532, density: 480, ram: 4096M}
@@ -117,11 +120,11 @@ jobs:
             adb shell wm size ${{ matrix.size }}
             adb shell wm density ${{ matrix.density }}
             sleep 5
-            python3 -u android/ci/walk.py "$(find apk -name '*.apk')" pictures
+            python3 -u android/ci/walk.py "$(find apk -name '*.apk')" pictures ${{ matrix.part }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: pictures-${{ matrix.name }}
+          name: pictures-${{ matrix.name }}-${{ matrix.part }}
           path: pictures
       - name: Pictures in the log
         if: always()

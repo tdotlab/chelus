@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walks through the app on a running emulator and takes a picture of each screen.
 
-    walk.py APK OUT_FOLDER [chat|terminal|tools]
+    walk.py APK OUT_FOLDER [chat|terminal]
 
 Installs the APK, taps what a person would tap, and fails if a screen doesn't show what it should
 or the app crashes. Only needs adb and Python's own library.
@@ -382,38 +382,7 @@ see("This isn't Chelus yet")
 shot("empty")
 memory("at rest")
 
-def tools():
-    """The builds for real phones' processors, on an image that translates their programs.
-
-    It can't translate everything the app does: a shell started by the app dies there, because the
-    x86 loader is handed our ARM preload library. So this runs the same programs from outside the
-    app, as the app's own user, without that library.
-    """
-    files = f"/data/data/{PKG}/files"
-    end = time.time() + 180
-    while "libexec" not in adb("shell", "su", "0", "ls", files + "/usr", check=False) and time.time() < end:
-        time.sleep(1)
-    time.sleep(5)
-    uid = adb("shell", "su", "0", "stat", "-c", "%u", files).strip()
-    env = (f"HOME={files}/home PREFIX={files}/usr PATH={files}/usr/bin TMPDIR={files}/usr/tmp LANG=en_US.UTF-8 "
-           "TERM=dumb TERMUX_APP_PACKAGE_MANAGER=apt ANDROID_ROOT=/system ANDROID_DATA=/data")
-
-    def run(name, command, want=""):
-        line = f"env -i {env} {files}/usr/bin/bash -c {shlex.quote('cd; ' + command)}"
-        r = subprocess.run(["adb", "shell", f"su {uid},{uid},3003 {line}; echo exit $?"], capture_output=True, timeout=400)
-        said = (r.stdout + r.stderr).decode(errors="replace").strip()
-        print(f"--- {command}\n{said}\n---")
-        if not said.endswith("exit 0") or want not in said:
-            raise SystemExit(f"{name} failed")
-
-    run("first run", "$PREFIX/libexec/chelus/first-run")
-    run("about", "file=$PREFIX/bin/bash; head -c 20 $file | od -An -tx1; bash --version | head -1; dpkg --audit; dpkg -l | tail -n +6 | wc -l")
-    run("install", "pkg install -y jq; echo '{\"a\": 41}' | jq '.a + 1'; ! grep -rl com.termux $PREFIX/bin/jq $PREFIX/lib/libjq.so", "\n42")
-
-
 try:
-    if part == "tools":
-        tools()
     if part in ("chat", "all"):
         chat()
     if part in ("terminal", "all"):

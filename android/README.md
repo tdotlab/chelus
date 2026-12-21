@@ -47,6 +47,7 @@ the first line it still builds, and the terminal runs Android's own bare shell i
 - `../base/`: `build-base.py` makes the Linux system from Termux's prebuilt packages. `files/` is what
   Chelus adds, above all `retarget`, which renames each package that `apt` installs later.
 - `ci/walk.py` taps through the app on an emulator, takes pictures and fails on a crash.
+  `ci/tools.py` runs the ARM builds of the Linux system on ARM machines, as the emulators are x86.
 
 ## Things that must stay as they are
 

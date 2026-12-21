@@ -85,6 +85,8 @@ final class Inside extends FrameLayout {
         LinearLayout second = group(in);
         row(second, "Test build", version(c), null);
         row(second, "Size of the app", mb(new File(c.getApplicationInfo().sourceDir).length()), null);
+        long tools = ((App) c.getApplicationContext()).base().size();
+        if (tools > 0) row(second, "Its Linux tools, unpacked", mb(tools), null);
         memory = row(second, "Memory in use", "", null);
 
         TextView later = look.prose("Memory, notes, skills, jobs, storage and the model "
@@ -114,7 +116,7 @@ final class Inside extends FrameLayout {
         boolean asks = chelus.open.ask != null, works = chelus.open.turn != null;
         mark.state(!chelus.connected ? Mark.ASLEEP : asks ? Mark.ASKING : works ? Mark.WORKING : Mark.AWAKE);
         word.setText(!chelus.connected ? "Not running" : asks ? "Needs an OK" : works ? "Working" : "Awake");
-        line.setText(chelus.standIn ? "This is a stand-in, not Chelus yet.\nIt can't think or touch your phone."
+        line.setText(chelus.standIn ? "This is a stand-in, not Chelus yet.\nIt can't think or touch your phone. The terminal is real."
                 : "Chelus " + chelus.version);
     }
 

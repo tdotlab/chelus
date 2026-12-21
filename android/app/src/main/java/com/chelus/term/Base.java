@@ -60,6 +60,12 @@ public final class Base {
 
     public long total() { return total; }
 
+    /** How big the tools are once unpacked, or 0 if this build has none. */
+    public long size() {
+        String[] info = info(context.getAssets());
+        return info == null ? 0 : Long.parseLong(info[1]);
+    }
+
     /** Called on the main thread whenever something above changed. */
     public void watch(Runnable r) { watchers.add(r); }
 

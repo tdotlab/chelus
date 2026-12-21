@@ -55,7 +55,8 @@ public class LinkTest {
     @Before
     public void start() {
         clock = new Clock();
-        chelus = new Chelus(new StandIn(clock, () -> 1_800_000_000L + clock.now / 1000), clock);
+        chelus = new Chelus(new StandIn(clock, () -> 1_800_000_000L + clock.now / 1000), clock,
+                at -> "3:00 PM", "/home");
         chelus.start();
         clock.run(100);
     }
@@ -80,7 +81,7 @@ public class LinkTest {
         assertTrue(last().headline(), last().headline().startsWith("Working: "));
         clock.run(2800);
         String partial = last().text;
-        assertEquals(Conversation.Kind.SAY, last().kind);
+        assertEquals(Conversation.Kind.CHELUS, last().kind);
         clock.run(200);
         assertTrue(last().text.length() > partial.length());
         clock.run(5000);
@@ -89,6 +90,7 @@ public class LinkTest {
         assertNotNull(ask);
         assertTrue(chelus.asking(chelus.open.id));
         assertEquals(4, ask.choices.size());
+        assertEquals("rm tenrex-*.apk lemux-*.apk", ask.command);
 
         chelus.answer(ask, "once");
         clock.run(10000);
@@ -101,7 +103,7 @@ public class LinkTest {
 
     @Test
     public void sayingNoRunsNothing() {
-        send("storage");
+        send("What's eating my storage?");
         clock.run(12000);
         chelus.answer(chelus.open.ask, "deny");
         clock.run(10000);
@@ -110,13 +112,14 @@ public class LinkTest {
     }
 
     @Test
-    public void aChoiceThatWasNotOfferedCountsAsNo() {
+    public void aChoiceThatWasNotOfferedRunsNothing() {
         send("Change a file for me");
         clock.run(12000);
         assertEquals(2, chelus.open.ask.choices.size());
         chelus.answer(chelus.open.ask, "always");
         clock.run(10000);
-        assertTrue(last().text.startsWith("Okay, the script stays"));
+        assertEquals("bad_request", last().problem.type);
+        for (Conversation.Item it : chelus.open.items) assertFalse(it.headline().contains("allowed"));
     }
 
     @Test
@@ -135,7 +138,7 @@ public class LinkTest {
 
     @Test
     public void stopWhileAskingClosesTheQuestion() {
-        send("storage");
+        send("What's eating my storage?");
         clock.run(12000);
         Conversation.Ask old = chelus.open.ask;
         chelus.stopTurn();
@@ -150,11 +153,11 @@ public class LinkTest {
     @Test
     public void failuresCarryTheirKind() {
         String[][] scenes = {{"Lose the connection", "offline"}, {"Hit a rate limit", "rate_limited"},
-                {"Sign me out", "signed_out"}, {"Fill up the phone", "no_space"}};
+                {"Sign me out", "signed_out"}, {"Fill up the phone", "phone_full"}};
         for (String[] s : scenes) {
             send(s[0]);
             clock.run(10000);
-            assertEquals(s[1], last().problem.kind);
+            assertEquals(s[1], last().problem.type);
             assertNull(chelus.open.turn);
         }
     }
@@ -163,7 +166,7 @@ public class LinkTest {
     public void retrySendsTheSameWordsWithoutRepeatingThem() {
         send("Hit a rate limit");
         clock.run(5000);
-        assertTrue(last().problem.retryAt > 1_800_000_000L);
+        assertTrue(last().problem.retryAt > 1_800_000_000d);
         chelus.retry();
         assertEquals(1, chelus.open.items.size());
         clock.run(5000);
@@ -205,7 +208,7 @@ public class LinkTest {
 
     @Test
     public void losingTheOtherEndClosesEverything() {
-        send("storage");
+        send("What's eating my storage?");
         clock.run(900);
         assertTrue(chelus.open.items.get(1).running());
         chelus.closed("Android stopped Chelus.");
@@ -213,15 +216,80 @@ public class LinkTest {
         assertFalse(chelus.connected);
         assertFalse(chelus.open.items.get(1).running());
         assertNull(chelus.open.turn);
-        assertEquals("gone", last().problem.kind);
+        assertEquals("gone", last().problem.type);
     }
 
     @Test
     public void junkAndUnknownEventsAreIgnored() throws Exception {
         chelus.line("warning: something printed to the pipe");
-        chelus.line(new JSONObject().put("ev", "from_the_future").put("chat", chelus.open.id).toString());
-        chelus.line("{\"re\":999,\"ok\":{}}");
+        chelus.line(new JSONObject().put("event", "from.the.future").put("session", chelus.open.id).toString());
+        chelus.line("{\"id\":999,\"result\":{}}");
         clock.run(10);
         assertTrue(chelus.open.items.isEmpty());
+    }
+
+    @Test
+    public void filesTravelInTheTextAndComeBackAsFiles() {
+        List<String> files = new ArrayList<>();
+        files.add("/home/attachments/a.txt");
+        files.add("/home/attachments/b.png");
+        chelus.send("Look at these", files);
+        assertEquals("Look at these", last().text);
+        assertEquals(files, last().files);
+        clock.run(10000);
+        assertTrue(last().text, last().text.startsWith("I got your message and 2 files."));
+        long id = chelus.open.id;
+        chelus.openChat(id);
+        clock.run(100);
+        assertEquals("Look at these", chelus.open.items.get(0).text);
+        assertEquals(files, chelus.open.items.get(0).files);
+    }
+
+    @Test
+    public void filesAloneAreAMessageToo() {
+        chelus.send("", Collections.singletonList("/home/attachments/a.txt"));
+        assertEquals("", last().text);
+        assertEquals(1, last().files.size());
+    }
+
+    @Test
+    public void waitingToTryAgainShowsUntilSomethingElseHappens() {
+        send("Lose the connection");
+        clock.run(3000);
+        assertTrue(last().waiting);
+        assertNotNull(chelus.open.turn);
+        clock.run(5000);
+        assertFalse(last().waiting);
+        assertEquals(3, chelus.open.items.size());
+        assertNull(chelus.open.turn);
+    }
+
+    @Test
+    public void aJobReportsIntoTheOpenConversation() {
+        send("Finish a job");
+        clock.run(10000);
+        assertEquals("Morning reading, 3:00 PM", last().label);
+    }
+
+    @Test
+    public void aTurnThatEndsBeforeItsAnswerArrivesIsNotLeftRunning() {
+        Conversation c = new Conversation(7);
+        c.apply(Chelus.json("event", "turn.start", "turn", "7.1", "session", 7));
+        c.apply(Chelus.json("event", "turn.done", "turn", "7.1", "session", 7, "reply", "Hi"));
+        c.started("7.1");
+        assertNull(c.turn);
+        assertEquals("Hi", c.items.get(0).text);
+    }
+
+    @Test
+    public void theFinishedReplyWinsOverWhatWasStreamed() {
+        Conversation c = new Conversation(7);
+        c.apply(Chelus.json("event", "turn.start", "turn", "7.1", "session", 7));
+        c.apply(Chelus.json("event", "reply.delta", "turn", "7.1", "part", 1, "text", "Hel"));
+        c.apply(Chelus.json("event", "reply.reset", "turn", "7.1", "part", 1));
+        c.apply(Chelus.json("event", "reply.delta", "turn", "7.1", "part", 1, "text", "Hello th"));
+        c.apply(Chelus.json("event", "turn.done", "turn", "7.1", "session", 7, "reply", "Hello there"));
+        assertEquals(1, c.items.size());
+        assertEquals("Hello there", c.items.get(0).text);
     }
 }

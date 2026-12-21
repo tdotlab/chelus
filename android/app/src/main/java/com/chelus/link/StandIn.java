@@ -30,6 +30,7 @@ public final class StandIn implements Link {
             "Hit a rate limit",
             "Sign me out",
             "Fill up the phone",
+            "Finish a job",
     };
 
     private static final class Chat {
@@ -37,6 +38,7 @@ public final class StandIn implements Link {
         String title;
         long updated;
         final List<JSONObject> rows = new ArrayList<>();
+        int turns;
         String turn;
         JSONObject ask;
         Script after;
@@ -67,6 +69,9 @@ public final class StandIn implements Link {
     }
 
     @Override
+    public boolean pretends() { return true; }
+
+    @Override
     public void start(Ear ear) { this.ear = ear; }
 
     @Override
@@ -85,82 +90,80 @@ public final class StandIn implements Link {
 
     private void out(JSONObject o) { if (ear != null) ear.line(o.toString()); }
 
-    private void ok(JSONObject call, JSONObject body) { out(json("re", call.optLong("id"), "ok", body)); }
+    private void yes(JSONObject call, JSONObject result) { out(json("id", call.optLong("id"), "result", result)); }
 
-    private void no(JSONObject call, String kind, String message) {
-        out(json("re", call.optLong("id"), "error", json("kind", kind, "message", message)));
+    private void no(JSONObject call, String type, String message) {
+        out(json("id", call.optLong("id"), "error", json("type", type, "message", message)));
     }
 
-    private void take(JSONObject c) {
-        switch (c.optString("do")) {
-            case "hello":
-                ok(c, json("protocol", 1, "version", "stand-in", "stand_in", true, "chat", fresh().id));
-                break;
-            case "chats": list(c); break;
-            case "new": ok(c, json("chat", fresh().id)); break;
-            case "open": {
-                Chat chat = find(c.optLong("chat"));
-                if (chat == null) { no(c, "internal", "That conversation is gone."); break; }
-                JSONObject o = json("chat", chat.id, "title", chat.title, "items", new JSONArray(chat.rows));
-                put(o, "turn", chat.turn == null ? JSONObject.NULL : chat.turn);
-                put(o, "ask", chat.ask == null ? JSONObject.NULL : chat.ask);
-                ok(c, o);
-                break;
-            }
-            case "send": {
-                Chat chat = find(c.optLong("chat"));
-                if (chat == null) { no(c, "internal", "That conversation is gone."); break; }
-                if (chat.turn != null) { no(c, "busy", "Still working on the last message."); break; }
-                chat.turn = "t" + (++next);
-                chat.updated = now.seconds();
-                chat.rows.add(json("type", "user", "item", "u" + (++next), "text", c.optString("text"),
-                        "files", c.optJSONArray("files") == null ? new JSONArray() : c.optJSONArray("files")));
-                ok(c, json("turn", chat.turn));
-                out(json("ev", "turn", "chat", chat.id, "turn", chat.turn, "status", "started"));
-                if (chat.title.isEmpty()) {
-                    chat.title = shorten(c.optString("text"), 40);
-                    out(json("ev", "title", "chat", chat.id, "title", chat.title));
-                }
-                play(chat, c.optString("text"), c.optJSONArray("files"));
-                break;
-            }
-            case "stop": {
-                Chat chat = find(c.optLong("chat"));
-                ok(c, new JSONObject());
-                if (chat != null && chat.turn != null) {
-                    closeAsk(chat, "stopped");
-                    chat.rows.add(json("type", "note", "text", "Stopped."));
-                    end(chat, "stopped", null);
-                }
-                break;
-            }
-            case "answer": answer(c); break;
-            default: no(c, "internal", "The stand-in doesn't know \"" + c.optString("do") + "\".");
-        }
-    }
-
-    private void answer(JSONObject c) {
-        for (Chat chat : chats) {
-            if (chat.ask == null || !chat.ask.optString("ask").equals(c.optString("ask"))) continue;
-            String choice = c.optString("choice");
-            boolean offered = false;
-            JSONArray choices = chat.ask.optJSONArray("choices");
-            for (int i = 0; i < choices.length(); i++) offered |= choices.optString(i).equals(choice);
-            Script after = chat.after;
-            ok(c, new JSONObject());
-            closeAsk(chat, offered ? choice : "deny");
-            after.go(offered && !choice.equals("deny"));
+    private void take(JSONObject call) {
+        JSONObject p = call.optJSONObject("params");
+        if (p == null) p = new JSONObject();
+        Chat chat = find(p.optLong("session"));
+        String method = call.optString("method");
+        if (chat == null && (method.equals("chat.open") || method.equals("chat.send"))) {
+            no(call, "not_found", "That conversation is gone.");
             return;
         }
-        no(c, "internal", "That question is already closed.");
+        switch (method) {
+            case "hello":
+                yes(call, json("protocol", 1, "chelus", "stand-in", "session", fresh().id,
+                        "running", new JSONArray(), "approvals", new JSONArray()));
+                break;
+            case "chat.list": list(call, p); break;
+            case "chat.new": yes(call, json("session", fresh().id)); break;
+            case "chat.open":
+                yes(call, json("session", chat.id, "title", chat.title, "summarized", false, "items", new JSONArray(chat.rows)));
+                break;
+            case "chat.send": {
+                if (chat.turn != null) { no(call, "busy", "Still working on the last message."); break; }
+                chat.turn = chat.id + "." + (++chat.turns);
+                chat.updated = now.seconds();
+                String text = p.optString("text");
+                chat.rows.add(json("kind", "you", "turn", chat.turn, "text", text, "at", now.seconds()));
+                yes(call, json("turn", chat.turn));
+                out(json("event", "turn.start", "turn", chat.turn, "session", chat.id));
+                if (chat.title.isEmpty()) chat.title = shorten(text.split("\n")[0], 40);
+                play(chat, text);
+                break;
+            }
+            case "chat.stop":
+                yes(call, json("stopping", chat != null && chat.turn != null));
+                if (chat != null && chat.turn != null) {
+                    closeAsk(chat, "stopped", null);
+                    end(chat, "turn.stopped", new JSONObject());
+                }
+                break;
+            case "approval.answer": answer(call, p); break;
+            default: no(call, "unsupported", "The stand-in doesn't know " + method + ".");
+        }
     }
 
-    private void closeAsk(Chat chat, String how) {
+    private void answer(JSONObject call, JSONObject p) {
+        for (Chat chat : chats) {
+            if (chat.ask == null || !chat.ask.optString("id").equals(p.optString("id"))) continue;
+            String choice = p.optString("choice");
+            if (!new Conversation.Ask(chat.ask).offers(choice)) {
+                no(call, "bad_request", "That wasn't one of the choices.");
+                return;
+            }
+            Script after = chat.after;
+            String outcome = choice.equals("deny") ? "denied" : "allowed";
+            yes(call, json("outcome", outcome, "turn", chat.turn));
+            closeAsk(chat, outcome, choice);
+            after.go(outcome.equals("allowed"));
+            return;
+        }
+        no(call, "already_answered", "That question is already closed.");
+    }
+
+    private void closeAsk(Chat chat, String outcome, String choice) {
         if (chat.ask == null) return;
-        String id = chat.ask.optString("ask");
+        JSONObject a = chat.ask;
         chat.ask = null;
         chat.after = null;
-        out(json("ev", "ask_closed", "chat", chat.id, "ask", id, "how", how));
+        out(json("event", "approval.closed", "id", a.optString("id"), "turn", a.optString("turn"),
+                "step", a.optString("step"), "outcome", outcome, "choice", choice == null ? JSONObject.NULL : choice));
     }
 
     // ---- Scenes
@@ -170,6 +173,7 @@ public final class StandIn implements Link {
         final Chat chat;
         final String turn;
         long at = 500;
+        String lastWords = "";
 
         Scene(Chat chat) {
             this.chat = chat;
@@ -183,20 +187,26 @@ public final class StandIn implements Link {
             return this;
         }
 
-        Scene step(String label, String summary, long takes, boolean risky, String status) {
-            final String id = "s" + (++next);
+        Scene step(String title, String summary, long takes, String status) {
+            return step(turn + "." + (++next), title, summary, takes, status, false);
+        }
+
+        Scene step(String id, String title, String summary, long takes, String status, boolean asked) {
+            JSONObject row = json("kind", "step", "turn", turn, "step", id, "title", title);
+            if (asked) put(row, "approval", json("choice", "once"));
             run(() -> {
-                chat.rows.add(json("type", "step", "step", id, "label", label, "status", "running", "risky", risky));
-                out(json("ev", "step", "chat", chat.id, "turn", turn, "step", id, "label", label,
-                        "status", "running", "risky", risky));
+                JSONObject e = json("event", "step.start", "turn", turn, "session", chat.id, "step", id,
+                        "tool", "run_shell", "title", title, "by", "chelus", "at", now.seconds());
+                if (asked) put(e, "approval", json("choice", "once", "at", now.seconds()));
+                out(e);
             });
             at += takes;
             run(() -> {
-                for (JSONObject r : chat.rows) if (id.equals(r.optString("step"))) {
-                    put(r, "status", status);
-                    put(r, "summary", summary);
-                }
-                out(json("ev", "step", "chat", chat.id, "turn", turn, "step", id, "status", status, "summary", summary));
+                put(row, "status", status);
+                put(row, "ok", status.equals("done"));
+                put(row, "summary", summary);
+                chat.rows.add(row);
+                out(json("event", "step.end", "step", id, "status", status, "summary", summary));
             });
             at += 150;
             return this;
@@ -204,125 +214,150 @@ public final class StandIn implements Link {
 
         /** Streams text a few words at a time, the way a model does. */
         Scene say(String text) {
-            final String id = "m" + (++next);
-            final JSONObject row = json("type", "say", "item", id, "text", "");
-            run(() -> chat.rows.add(row));
+            final int part = ++next;
+            lastWords = text;
             int from = 0, n = 0;
             while (from < text.length()) {
                 int to = Math.min(text.length(), from + 5 + (n++ * 7) % 11);
-                final String piece = text.substring(from, to), soFar = text.substring(0, to);
-                run(() -> {
-                    put(row, "text", soFar);
-                    out(json("ev", "text", "chat", chat.id, "turn", turn, "item", id, "text", piece));
-                });
+                final String piece = text.substring(from, to);
+                run(() -> out(json("event", "reply.delta", "turn", turn, "part", part, "text", piece)));
                 at += 34;
                 from = to;
             }
-            run(() -> out(json("ev", "say", "chat", chat.id, "turn", turn, "item", id, "text", text)));
+            run(() -> {
+                chat.rows.add(json("kind", "chelus", "turn", turn, "text", text, "at", now.seconds()));
+                out(json("event", "part.end", "turn", turn, "part", part, "final", true));
+            });
             return this;
         }
 
-        void ask(String title, String detail, String purpose, String[] choices, Script after) {
+        void ask(String tool, String title, String command, String folder, String detail, String reason,
+                 boolean lasting, Script after) {
+            final String step = turn + "." + (++next);
             run(() -> {
-                JSONObject a = json("ev", "ask", "chat", chat.id, "turn", turn, "ask", "a" + (++next),
-                        "title", title, "detail", detail, "purpose", purpose, "skill", JSONObject.NULL,
-                        "expires", now.seconds() + 600);
-                JSONArray c = new JSONArray();
-                for (String s : choices) c.put(s);
-                put(a, "choices", c);
+                JSONArray choices = new JSONArray();
+                choices.put(json("id", "once", "label", "Allow once"));
+                if (lasting) {
+                    choices.put(json("id", "session", "label", "Allow risky tools this conversation"));
+                    choices.put(json("id", "always", "label", "Always this action"));
+                }
+                choices.put(json("id", "deny", "label", "Deny"));
+                JSONObject a = json("id", "a_" + (++next), "turn", turn, "session", chat.id, "step", step, "tool", tool,
+                        "title", title, "command", command, "folder", folder, "detail", detail, "reason", reason,
+                        "choices", choices, "asked_at", now.seconds(), "expires_at", now.seconds() + 1800,
+                        "hidden_characters", false);
                 chat.ask = a;
-                chat.after = after;
-                out(a);
+                chat.after = yes -> {
+                    if (!yes) {
+                        String said = command.isEmpty() ? title : command;
+                        chat.rows.add(json("kind", "step", "turn", turn, "step", step, "title", said,
+                                "status", "denied", "ok", false, "summary", "You said no",
+                                "approval", json("choice", "deny")));
+                        out(json("event", "step.end", "step", step, "status", "denied", "summary", "You said no"));
+                    }
+                    after.go(yes);
+                };
+                out(json("event", "approval.asked", "approval", a));
             });
         }
 
-        void done() { run(() -> end(chat, "done", null)); }
+        void done() {
+            run(() -> end(chat, "turn.done", json("reply", lastWords, "steps", 0, "changes", new JSONArray())));
+        }
 
-        void fail(String kind, String message, long retryAt) {
+        void fail(String type, String message, long retryAt) {
             run(() -> {
-                JSONObject e = json("kind", kind, "message", message, "retry_at", retryAt);
-                chat.rows.add(json("type", "problem", "kind", kind, "message", message, "retry_at", retryAt));
-                end(chat, "failed", e);
+                JSONObject e = json("type", type, "message", message);
+                if (retryAt > 0) put(e, "retry_at", retryAt);
+                end(chat, "turn.failed", json("error", e));
             });
         }
     }
 
-    private void end(Chat chat, String status, JSONObject error) {
-        String turn = chat.turn;
+    private void end(Chat chat, String event, JSONObject more) {
+        put(more, "event", event);
+        put(more, "turn", chat.turn);
+        put(more, "session", chat.id);
         chat.turn = null;
         chat.updated = now.seconds();
-        for (JSONObject r : chat.rows)
-            if (r.optString("type").equals("step") && r.optString("status").equals("running")) put(r, "status", "stopped");
-        JSONObject e = json("ev", "turn", "chat", chat.id, "turn", turn, "status", status);
-        if (error != null) put(e, "error", error);
-        out(e);
+        out(more);
     }
 
-    private static final String[] ALL = {"once", "session", "always", "deny"};
-
-    private void play(Chat chat, String text, JSONArray files) {
+    private void play(Chat chat, String text) {
         final String t = text.toLowerCase(java.util.Locale.ROOT);
         final Scene s = new Scene(chat);
-        if (t.contains("storage") || t.contains("eating")) {
-            s.step("df -h /data", "6.1 GB free of 256 GB", 700, false, "ok")
-                    .step("du -sh ~/storage/*", "Downloads 4.1 GB, Pictures 1.2 GB", 1300, false, "ok")
-                    .step("ls -lS ~/storage/downloads", "41 files, five of them old APKs", 600, false, "ok")
+        if (t.contains("eating")) {
+            s.step("df -h /data", "6.1 GB free of 256 GB", 700, "done")
+                    .step("du -sh ~/storage/*", "Downloads 4.1 GB, Pictures 1.2 GB", 1300, "done")
+                    .step("ls -lS ~/storage/downloads", "41 files, five of them old APKs", 600, "done")
                     .say("Your Downloads folder, mostly. It holds 4.1 GB, and 1.6 GB of that is five old installers. "
                             + "Those apps are already on the phone, so the files do nothing now. The rest is video.")
                     .pause(300)
-                    .ask("Run this command?", "cd ~/storage/downloads\nrm tenrex-*.apk lemux-*.apk",
-                            "These are five old installers, and deleting them frees 1.6 GB.", ALL, yes -> {
-                                Scene n = new Scene(chat);
-                                n.at = 100;
-                                if (yes) n.step("rm tenrex-*.apk lemux-*.apk", "Five files removed", 1200, true, "ok")
+                    .ask("run_shell", "Run a shell command on the phone", "rm tenrex-*.apk lemux-*.apk",
+                            "~/storage/downloads", "$ rm tenrex-*.apk lemux-*.apk\n(timeout: 120s)",
+                            "These are five old installers, and deleting them frees 1.6 GB.", true, yes -> {
+                                Scene n = then(chat);
+                                if (yes) n.step(n.turn + "." + (++next), "rm tenrex-*.apk lemux-*.apk", "Five files removed", 1200, "done", true)
                                         .say("Done. That gave you 1.6 GB back, and Downloads is down to 2.5 GB.").done();
-                                else denied(n, "rm tenrex-*.apk lemux-*.apk", "Fine, I left all five where they are.");
+                                else n.say("Fine, I left all five where they are.").done();
                             });
-        } else if (t.contains("long")) {
+        } else if (t.contains("something long")) {
             s.say(LONG).done();
-        } else if (t.contains("file for me") || t.contains("change a file")) {
-            s.step("Read bin/backup-notes", "12 lines", 500, false, "ok")
+        } else if (t.contains("change a file")) {
+            s.step("Read bin/backup-notes", "12 lines", 500, "done")
                     .say("The backup sends your notes even when nothing changed. I can make it check first.")
                     .pause(200)
-                    .ask("Edit a file on the phone",
+                    .ask("edit_file", "Edit a file on the phone", "", "",
                             "File: bin/backup-notes\n  #!/bin/sh\n  set -e\n+ [ notes -nt .last-backup ] || exit 0\n"
                                     + "  tar czf notes.tgz notes\n- scp notes.tgz backup:notes/\n"
                                     + "+ scp notes.tgz backup:notes/$(date +%F).tgz\n+ touch .last-backup\n  rm notes.tgz",
                             "This skips the backup when your notes haven't changed, and dates each copy.",
-                            new String[]{"once", "deny"}, yes -> {
-                                Scene n = new Scene(chat);
-                                n.at = 100;
-                                if (yes) n.step("Edit bin/backup-notes", "3 lines added, 1 removed", 500, true, "ok")
+                            false, yes -> {
+                                Scene n = then(chat);
+                                if (yes) n.step(n.turn + "." + (++next), "Edit bin/backup-notes", "3 lines added, 1 removed", 500, "done", true)
                                         .say("Changed. The next backup is Sunday at 9:00 PM.").done();
-                                else denied(n, "Edit bin/backup-notes", "Okay, the script stays as it was.");
+                                else n.say("Okay, the script stays as it was.").done();
                             });
-        } else if (t.contains("fails")) {
-            s.step("ping -c1 backup", "unknown host backup", 900, false, "failed")
-                    .step("cat ~/.ssh/config", "No such file or directory", 400, false, "failed")
-                    .step("ls ~/bin", "backup-notes, today", 400, false, "ok")
+        } else if (t.contains("that fails")) {
+            s.step("ping -c1 backup", "unknown host backup", 900, "failed")
+                    .step("cat ~/.ssh/config", "No such file or directory", 400, "failed")
+                    .step("ls ~/bin", "backup-notes, today", 400, "done")
                     .say("I couldn't reach `backup`. There is no entry for it in your SSH config, so the phone doesn't "
                             + "know where to look. Give me its address and I'll add it.").done();
-        } else if (t.contains("connection") || t.contains("offline")) {
-            s.step("df -h /data", "6.1 GB free of 256 GB", 600, false, "ok")
-                    .say("Looking that up n").fail("offline", "The phone lost its connection.", 0);
+        } else if (t.contains("lose the connection")) {
+            s.step("df -h /data", "6.1 GB free of 256 GB", 600, "done")
+                    .run(() -> out(json("event", "turn.waiting", "turn", s.turn, "attempt", 1, "of", 2,
+                            "retry_at", now.seconds() + 4,
+                            "error", json("type", "offline", "message", "The phone lost its connection."))))
+                    .pause(4000)
+                    .fail("offline", "Still no connection, so I stopped here.", 0);
         } else if (t.contains("rate limit")) {
             s.pause(400).fail("rate_limited", "The model is taking no more requests for now.", now.seconds() + 21);
-        } else if (t.contains("sign me out") || t.contains("signed out")) {
+        } else if (t.contains("sign me out")) {
             s.pause(400).fail("signed_out", "Your ChatGPT sign-in ran out.", 0);
         } else if (t.contains("fill up")) {
-            s.step("pkg install python", "No space left on device", 1500, true, "failed")
-                    .fail("no_space", "The phone is full, so nothing more can be saved.", 0);
+            s.step("Save notes/today.md", "No space left on device", 900, "failed")
+                    .fail("phone_full", "The phone is full, so nothing more can be saved.", 0);
+        } else if (t.contains("finish a job")) {
+            s.pause(300).say("Here's what a job looks like when it reports back.").done();
+            long when = s.at + 900;
+            later.after(when, () -> out(json("event", "job.done", "run", ++next, "job", "seed", "name", "Morning reading",
+                    "status", "ok", "finished_at", now.seconds(),
+                    "text", "Three papers worth opening today. The first one is short.")));
         } else {
-            String heard = files != null && files.length() > 0
-                    ? "I got your message and " + (files.length() == 1 ? "a file" : files.length() + " files") + ". "
-                    : "I got your message. ";
+            int files = 0;
+            for (String line : text.split("\n")) if (line.startsWith("/")) files++;
+            String heard = files == 0 ? "I got your message. "
+                    : "I got your message and " + (files == 1 ? "a file" : files + " files") + ". ";
             s.say(heard + "I'm only a stand-in for Chelus, so I can't think about it or do anything. "
                     + "Start a new conversation to see what I can act out.").done();
         }
     }
 
-    private void denied(Scene n, String label, String then) {
-        n.step(label, "You said no", 0, true, "denied").say(then).done();
+    private Scene then(Chat chat) {
+        Scene n = new Scene(chat);
+        n.at = 100;
+        return n;
     }
 
     // ---- Conversations
@@ -340,8 +375,8 @@ public final class StandIn implements Link {
         return null;
     }
 
-    private void list(JSONObject call) {
-        String q = call.optString("query").trim().toLowerCase(java.util.Locale.ROOT);
+    private void list(JSONObject call, JSONObject p) {
+        String q = p.optString("query").trim().toLowerCase(java.util.Locale.ROOT);
         List<Chat> hits = new ArrayList<>(chats);
         hits.sort((a, b) -> Long.compare(b.updated, a.updated));
         JSONArray out = new JSONArray();
@@ -358,9 +393,9 @@ public final class StandIn implements Link {
                 }
                 if (snippet.isEmpty()) continue;
             }
-            out.put(json("chat", c.id, "title", c.title, "updated", c.updated, "snippet", snippet));
+            out.put(json("id", c.id, "title", c.title, "updated", c.updated, "snippet", snippet));
         }
-        ok(call, json("chats", out));
+        yes(call, json("sessions", out));
     }
 
     private static String shorten(String s, int max) {
@@ -371,31 +406,38 @@ public final class StandIn implements Link {
     private void seed() {
         long day = 86400, n = now.seconds();
         Chat a = new Chat(nextChat++, "Fix the notes backup", n - day);
-        user(a, "Did the notes backup go through?");
-        say(a, "", "No. It failed Sunday night because the phone had no connection. I can run it now.");
-        user(a, "Not on mobile data");
-        say(a, "", "Okay. It tries again Sunday at 9:00 PM.");
-        say(a, "Morning reading, 8:41 AM", "Three papers worth opening today. The first one is short.");
-        say(a, "Watch the Chelus repo, 3:00 PM", "Nothing new.");
+        you(a, "Did the notes backup go through?");
+        said(a, "No. It failed Sunday night because the phone had no connection. I can run it now.");
+        you(a, "Not on mobile data");
+        said(a, "Okay. It tries again Sunday at 9:00 PM.");
+        you(a, "Is the script still in bin?");
+        did(a, "ls -l ~/bin", "backup-notes, 12 lines");
+        said(a, "Yes, `~/bin/backup-notes`, unchanged since Friday.");
         chats.add(a);
         Chat b = new Chat(nextChat++, "Which Linux base is smaller", n - 3 * day);
-        user(b, "Is Alpine smaller than Termux?");
-        say(b, "", "On its own, yes. Once you count what it needs to run inside an app, they come out close.");
+        you(b, "Is Alpine smaller than Termux?");
+        said(b, "On its own, yes. Once you count what it needs to run inside an app, they come out close.");
         chats.add(b);
         Chat c = new Chat(nextChat++, "Reading list from arXiv", n - 7 * day);
-        user(c, "Find me something on small language models");
-        c.rows.add(json("type", "step", "step", "seed1", "label", "Search arXiv", "summary", "24 results", "status", "ok"));
-        say(c, "", "Two that fit on a phone:\n\n1. One on **quantizing** models under 1 GB\n2. One on running them "
+        you(c, "Find me something on small language models");
+        did(c, "Search arXiv", "24 results");
+        said(c, "Two that fit on a phone:\n\n1. One on **quantizing** models under 1 GB\n2. One on running them "
                 + "without a GPU\n\nWant the abstracts?");
         chats.add(c);
     }
 
-    private void user(Chat c, String text) {
-        c.rows.add(json("type", "user", "item", "u" + (++next), "text", text));
+    private void you(Chat c, String text) {
+        c.turn = c.id + "." + (++c.turns);
+        c.rows.add(json("kind", "you", "turn", c.turn, "text", text));
     }
 
-    private void say(Chat c, String label, String text) {
-        c.rows.add(json("type", "say", "item", "m" + (++next), "label", label, "text", text));
+    private void did(Chat c, String title, String summary) {
+        c.rows.add(json("kind", "step", "turn", c.turn, "step", c.turn + "." + (++next), "title", title, "ok", true, "summary", summary));
+    }
+
+    private void said(Chat c, String text) {
+        c.rows.add(json("kind", "chelus", "turn", c.turn, "text", text));
+        c.turn = null;
     }
 
     private static final String LONG = "Here is a long answer, to see how the app handles one while it's still being "

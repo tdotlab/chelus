@@ -103,3 +103,8 @@ jobs:
         with:
           name: pictures-${{ matrix.name }}
           path: pictures
+      - name: Pictures in the log
+        if: always()
+        run: |
+          python3 -m pip install -q --break-system-packages pillow
+          python3 android/ci/sheet.py pictures

@@ -1,10 +1,10 @@
 package com.chelus.link;
 
 /**
- * The pipe between the screens and Chelus: JSON objects, one per line, both ways. Everything the
- * app knows about Chelus comes through here, so whoever is on the other end (the stand-in today,
- * the real program later) can be swapped without touching a screen. The messages themselves are
- * described in android/LINK.md.
+ * The pipe between the screens and Chelus: JSON objects, one per line, both ways, as written down in
+ * docs/APP_PROTOCOL.md. Everything the app knows about Chelus comes through here, so whoever is on
+ * the other end (the stand-in today, the real program later) can be swapped without touching a
+ * screen.
  */
 public interface Link {
 
@@ -22,4 +22,7 @@ public interface Link {
     void write(String json);
 
     void stop();
+
+    /** True if nothing real is on the other end. The screens say so wherever it could mislead. */
+    boolean pretends();
 }

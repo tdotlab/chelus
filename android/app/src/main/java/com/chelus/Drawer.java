@@ -203,9 +203,9 @@ final class Drawer extends FrameLayout {
     }
 
     /** "3:00 PM" today, then "Yesterday", "Friday" within the week, then "Dec 14". */
-    static String when(Context c, long seconds) {
+    static String when(Context c, double seconds) {
         Calendar then = Calendar.getInstance(), day = Calendar.getInstance();
-        then.setTimeInMillis(seconds * 1000);
+        then.setTimeInMillis((long) (seconds * 1000));
         day.set(Calendar.HOUR_OF_DAY, 0);
         day.set(Calendar.MINUTE, 0);
         day.set(Calendar.SECOND, 0);

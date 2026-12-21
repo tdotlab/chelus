@@ -94,8 +94,8 @@ final class Transcript extends ListView {
 
     private Row make(Conversation.Kind kind) {
         switch (kind) {
-            case USER: return new Mine();
-            case SAY: return new Said();
+            case YOU: return new Mine();
+            case CHELUS: return new Said();
             case TRAIL: return new Trail();
             case PROBLEM: return new Trouble();
             default: return new Note();
@@ -218,7 +218,7 @@ final class Transcript extends ListView {
                 LinearLayout one = new LinearLayout(getContext());
                 one.setOrientation(VERTICAL);
                 one.setPadding(0, look.px(4), 0, look.px(4));
-                one.addView(look.mono(s.label, 12, look.ink));
+                one.addView(look.mono(s.title, 12, look.ink));
                 String under = s.running() ? "Running" : s.status.equals("stopped") ? "Stopped" : s.summary;
                 if (!under.isEmpty()) one.addView(look.prose(under, 12, s.status.equals("failed") ? look.bad : look.mute));
                 steps.addView(one);
@@ -248,6 +248,7 @@ final class Transcript extends ListView {
         @Override
         void bind(Conversation.Item it) {
             text.setText(it.problem.message);
+            text.setTextColor(it.waiting ? look.mute : look.bad);
             again.setVisibility(last ? VISIBLE : GONE);
             count();
         }
@@ -255,11 +256,12 @@ final class Transcript extends ListView {
         /** Counts down to when it's worth trying again. */
         private void count() {
             if (item == null || item.problem == null) return;
-            long wait = item.problem.retryAt - System.currentTimeMillis() / 1000;
-            again.setEnabled(wait <= 0);
-            again.setAlpha(wait <= 0 ? 1 : .6f);
-            again.setText(wait <= 0 ? "Try again" : wait < 90 ? "Try again in " + wait + " s"
-                    : "Try again in " + (wait + 59) / 60 + " min");
+            long wait = (long) Math.ceil(item.problem.retryAt - System.currentTimeMillis() / 1000d);
+            boolean ready = wait <= 0 && !item.waiting;
+            again.setEnabled(ready);
+            again.setAlpha(ready ? 1 : .6f);
+            String says = item.waiting ? "Trying again" : "Try again";
+            again.setText(wait <= 0 ? says : wait < 90 ? says + " in " + wait + " s" : says + " in " + (wait + 59) / 60 + " min");
             removeCallbacks(tick);
             if (wait > 0 && isAttachedToWindow()) postDelayed(tick, 1000);
         }

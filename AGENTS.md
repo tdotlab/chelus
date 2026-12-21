@@ -27,6 +27,9 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 - `telegram.rs`, `stats.rs`: Telegram Bot API bridge, guest isolation, inline cards, runtime telemetry footer.
 - `tests/*.rs`: Rust integration tests (mocked HTTP, no live API calls).
 
+### Android app (`android/`)
+- One Java app, plain views, no libraries: chat now (against a stand-in for Chelus), terminal next. Rules and code map: [android/README.md](android/README.md). Built and walked through on emulators by `.github/workflows/android.yml`.
+
 ### Supporting directories
 - `legacy/`: frozen Python 3.11+ stdlib-only Chelus Legacy (`legacy/chelus/`, `legacy/tests/`, `legacy/scripts/`, `legacy/chelus.sh`). Run tests from inside `legacy/`.
 - `skills/`: 4 starter skills (embedded into the Rust binary via `include_str!` and referenced by `legacy/`).
@@ -39,4 +42,5 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 
 - Rust flagship: `cargo test`
 - Product site: `python3 -m unittest discover -s website/tests`
+- Android app: `cd android && ./gradlew testReleaseUnitTest lintRelease assembleRelease` (needs the Android SDK; GitHub Actions runs it too)
 - Chelus Legacy (only when touched): `cd legacy && python3 -m unittest discover -s tests -t .`

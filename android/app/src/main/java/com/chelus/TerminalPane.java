@@ -197,10 +197,18 @@ final class TerminalPane extends LinearLayout implements Shell.Host, TerminalVie
     /** Opens the shell, or says what it's waiting for. */
     private void start() {
         Base.State s = base.state();
-        boolean up = s == Base.State.READY || s == Base.State.NONE;
+        boolean stuck = !shell.stuck().isEmpty(), up = !stuck && (s == Base.State.READY || s == Base.State.NONE);
         view.setVisibility(up ? VISIBLE : INVISIBLE);
         wait.setVisibility(up ? GONE : VISIBLE);
         if (!up) {
+            if (stuck) {
+                wait.setText(shell.stuck() + "\n\nTap to try again.");
+                wait.setOnClickListener(v -> {
+                    shell.retry();
+                    start();
+                });
+                return;
+            }
             wait.setText(s == Base.State.FAILED ? base.problem() + "\n\nTap to try again."
                     : "Unpacking the tools, " + (base.done() >> 20) + " of " + (base.total() >> 20) + " MB");
             wait.setOnClickListener(s == Base.State.FAILED ? v -> base.prepare() : null);

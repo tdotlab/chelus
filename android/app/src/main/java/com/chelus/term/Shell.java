@@ -1,5 +1,6 @@
 package com.chelus.term;
 
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
 import android.system.ErrnoException;
@@ -60,7 +61,8 @@ public final class Shell implements TerminalSessionClient, Chelus.Commands {
     private TerminalSession session;
     private boolean ready;
     private String folder = "";
-    private String name = "sh";
+    private String name = "sh", stuck = "";
+    private long started;
     /** Printed as soon as the terminal has a place for it. */
     private final ArrayDeque<String> waiting = new ArrayDeque<>();
     private final Map<String, Running> running = new HashMap<>();
@@ -87,6 +89,8 @@ public final class Shell implements TerminalSessionClient, Chelus.Commands {
     /** The running session, started on first use. */
     public TerminalSession session() {
         if (session != null) return session;
+        started = SystemClock.elapsedRealtime();
+        stuck = "";
         home.mkdirs();
         ready = false;
         List<String> env = base.env();
@@ -115,6 +119,11 @@ public final class Shell implements TerminalSessionClient, Chelus.Commands {
             + "\"$HOME\"/*) print -rn -- \"~${PWD#\"$HOME\"}\";; *) print -rn -- \"$PWD\";; esac; }\n"
             + "PS1=$'\\001\\r\\001\\e[32m\\001$(_d)\\001\\e[0m\\001 $ '\n"
             + "alias ls='ls --color=auto'\n";
+
+    /** Why the shell can't run, or nothing. */
+    public String stuck() { return stuck; }
+
+    public void retry() { stuck = ""; }
 
     /** Which shell it is. */
     public String name() { return name; }
@@ -269,6 +278,13 @@ public final class Shell implements TerminalSessionClient, Chelus.Commands {
     @Override
     public void onSessionFinished(TerminalSession s) {
         if (s != session) return;
+        // A shell that dies as it starts would only die again. Say why instead of trying forever.
+        if (SystemClock.elapsedRealtime() - started < 2000 && s.getExitStatus() != 0) {
+            TerminalEmulator e = s.getEmulator();
+            String said = e == null ? "" : e.getScreen().getTranscriptText().trim();
+            stuck = "The shell closed as soon as it started (" + s.getExitStatus() + ").\n" + said;
+            android.util.Log.w("Chelus shell", stuck);
+        }
         session = null;
         folder = "";
         if (host != null) host.ended();

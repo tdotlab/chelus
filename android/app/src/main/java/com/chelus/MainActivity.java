@@ -77,7 +77,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setClipChildren(false);
-        column.addView(header(), new LinearLayout.LayoutParams(FULL, look.px(48)));
+        column.addView(header(), new LinearLayout.LayoutParams(FULL, LinearLayout.LayoutParams.WRAP_CONTENT));
         FrameLayout stage = new FrameLayout(this);
         stage.setClipChildren(false);
         stage.addView(chat = chat());
@@ -139,6 +139,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         LinearLayout h = new LinearLayout(this);
         h.setGravity(Gravity.CENTER_VERTICAL);
         h.setPadding(look.px(10), 0, look.px(2), 0);
+        h.setMinimumHeight(look.px(48)); // Taller with large text.
 
         LinearLayout me = new LinearLayout(this);
         me.setGravity(Gravity.CENTER_VERTICAL);
@@ -158,7 +159,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         // Not the default full width: a text view that wide doesn't ask for more room when it changes.
         words.addView(status, new LinearLayout.LayoutParams(WRAP, WRAP));
         me.addView(words);
-        h.addView(me, new LinearLayout.LayoutParams(WRAP, look.px(44)));
+        me.setMinimumHeight(look.px(44));
+        h.addView(me, new LinearLayout.LayoutParams(WRAP, WRAP));
         h.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
 
         swap = look.icon(R.drawable.ic_terminal, "Terminal", look.ink);
@@ -253,8 +255,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     }
 
     private void closeInside() {
-        inside.close();
-        inside.postDelayed(this::bars, 125);
+        inside.close(this::bars);
     }
 
     @Override

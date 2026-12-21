@@ -73,7 +73,7 @@ final class Inside extends FrameLayout {
         top.addView(mark, new LinearLayout.LayoutParams(look.px(56), look.px(56)));
         word = look.title("", 26, look.title);
         word.setPadding(0, look.px(4), 0, look.px(4));
-        top.addView(word);
+        top.addView(word, new LinearLayout.LayoutParams(WRAP, WRAP));
         line = look.prose("", 13, look.mute);
         line.setGravity(Gravity.CENTER_HORIZONTAL);
         top.addView(line);
@@ -110,7 +110,12 @@ final class Inside extends FrameLayout {
         }).start();
     }
 
-    void close() { animate().alpha(0).setDuration(120).withEndAction(() -> setVisibility(GONE)).start(); }
+    void close(Runnable then) {
+        animate().alpha(0).setDuration(120).withEndAction(() -> {
+            setVisibility(GONE);
+            then.run();
+        }).start();
+    }
 
     void refresh() {
         boolean asks = chelus.open.ask != null, works = chelus.open.turn != null;

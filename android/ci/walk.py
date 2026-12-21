@@ -157,8 +157,8 @@ def log():
     """Whatever Android said about the app dying."""
     text = adb("logcat", "-d", "-v", "brief", check=False)
     (out / "logcat.txt").write_text(text)
-    lines = [l for l in text.splitlines() if re.search(r"AndroidRuntime|DEBUG|libc +\(|linker|Chelus|native.?bridge|"
-                                                       r"ndk_translation|signal \d+|avc: +denied.*chelus|" + PKG, l)]
+    mine = r"E/AndroidRuntime|F/DEBUG|linker|Chelus|native.?bridge|ndk_translation|avc: +denied.*chelus|" + PKG
+    lines = [l for l in text.splitlines() if re.search(mine, l) and not re.search("GC|BroadcastQueue", l)]
     return "\n".join(l[:300] for l in lines[-120:])
 
 

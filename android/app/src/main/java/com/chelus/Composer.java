@@ -29,7 +29,8 @@ import java.util.List;
 final class Composer extends LinearLayout {
 
     interface Acts {
-        void send(String text, List<String> files);
+        /** Screen is what the terminal shows, or null. */
+        void send(String text, List<String> files, String screen);
 
         void stop();
 
@@ -49,6 +50,7 @@ final class Composer extends LinearLayout {
     private final View strip;
     private final List<String> files = new ArrayList<>();
     private boolean working;
+    private String screen;
 
     Composer(Context c, Look look, boolean canListen, Acts acts) {
         super(c);
@@ -141,6 +143,17 @@ final class Composer extends LinearLayout {
         chips();
     }
 
+    /** Takes along what is on the terminal's screen, to ask about it. */
+    void addScreen(String text) {
+        screen = text;
+        chips();
+        dress();
+        this.text.requestFocus();
+        getContext().getSystemService(InputMethodManager.class).showSoftInput(this.text, 0);
+    }
+
+    String screen() { return screen; }
+
     void hideKeyboard() {
         text.clearFocus();
         getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
@@ -148,16 +161,18 @@ final class Composer extends LinearLayout {
 
     ArrayList<String> files() { return new ArrayList<>(files); }
 
-    private boolean hasSomething() { return !files.isEmpty() || text.getText().toString().trim().length() > 0; }
+    private boolean hasSomething() { return screen != null || !files.isEmpty() || text.getText().toString().trim().length() > 0; }
 
     private void send() {
         if (!hasSomething()) return;
         String t = text.getText().toString().trim();
         List<String> f = new ArrayList<>(files);
         text.setText("");
+        String s = screen;
         files.clear();
+        screen = null;
         chips();
-        acts.send(t, f);
+        acts.send(t, f, s);
     }
 
     private void dress() {
@@ -180,30 +195,36 @@ final class Composer extends LinearLayout {
 
     private void chips() {
         chips.removeAllViews();
-        strip.setVisibility(files.isEmpty() ? GONE : VISIBLE);
-        for (String path : files) {
-            TextView t = look.text(new File(path).getName(), 13, look.ink);
-            t.setSingleLine();
-            t.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            t.setMaxWidth(look.px(200));
-            t.setGravity(Gravity.CENTER_VERTICAL);
-            t.setMinHeight(look.px(36));
-            t.setPadding(look.px(10), 0, look.px(8), 0);
-            t.setBackground(look.press(look.box(look.soft, 0, 9), look.soft));
-            android.graphics.drawable.Drawable x = getContext().getDrawable(R.drawable.ic_close).mutate();
-            x.setTint(look.mute);
-            x.setBounds(0, 0, look.px(15), look.px(15));
-            t.setCompoundDrawablesRelative(null, null, x, null);
-            t.setCompoundDrawablePadding(look.px(6));
-            t.setContentDescription("Remove " + new File(path).getName());
-            t.setOnClickListener(v -> {
-                files.remove(path);
-                chips();
-                dress();
-            });
-            LayoutParams l = new LayoutParams(WRAP, WRAP);
-            l.setMarginEnd(look.px(6));
-            chips.addView(t, l);
+        strip.setVisibility(files.isEmpty() && screen == null ? GONE : VISIBLE);
+        if (screen != null) {
+            int n = screen.split("\n").length;
+            chip("Terminal, " + (n == 1 ? "one line" : n + " lines"), () -> screen = null);
         }
+        for (String path : files) chip(new File(path).getName(), () -> files.remove(path));
+    }
+
+    private void chip(String name, Runnable remove) {
+        TextView t = look.text(name, 13, look.ink);
+        t.setSingleLine();
+        t.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        t.setMaxWidth(look.px(200));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setMinHeight(look.px(36));
+        t.setPadding(look.px(10), 0, look.px(8), 0);
+        t.setBackground(look.press(look.box(look.soft, 0, 9), look.soft));
+        android.graphics.drawable.Drawable x = getContext().getDrawable(R.drawable.ic_close).mutate();
+        x.setTint(look.mute);
+        x.setBounds(0, 0, look.px(15), look.px(15));
+        t.setCompoundDrawablesRelative(null, null, x, null);
+        t.setCompoundDrawablePadding(look.px(6));
+        t.setContentDescription("Remove " + name);
+        t.setOnClickListener(v -> {
+            remove.run();
+            chips();
+            dress();
+        });
+        LayoutParams l = new LayoutParams(WRAP, WRAP);
+        l.setMarginEnd(look.px(6));
+        chips.addView(t, l);
     }
 }

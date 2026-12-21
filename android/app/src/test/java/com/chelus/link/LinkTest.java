@@ -292,4 +292,42 @@ public class LinkTest {
         assertEquals(1, c.items.size());
         assertEquals("Hello there", c.items.get(0).text);
     }
+
+    @Test
+    public void commandsReachTheTerminalWithTheirOutput() {
+        StringBuilder seen = new StringBuilder();
+        chelus.commands(new Chelus.Commands() {
+            @Override
+            public void began(String step, String command, String folder, String by, String note) {
+                seen.append(folder).append(" $ ").append(command).append(note.isEmpty() ? "" : " # " + note).append('|');
+            }
+
+            @Override public void said(String step, String text) { seen.append(text.trim()).append('|'); }
+
+            @Override public void finished(String step, String how) { seen.append(how).append('|'); }
+        });
+        chelus.folder("/home/bin");
+        send("Try something that fails");
+        clock.run(3000);
+        assertTrue(seen.toString(), seen.toString().startsWith("/home/bin $ ping -c1 backup|ping: unknown host backup|exit 2|"));
+        send("What's eating my storage?");
+        clock.run(12000);
+        send("What's eating my storage?");
+        clock.run(12000);
+        chelus.answer(chelus.open.ask, "once");
+        clock.run(3000);
+        assertTrue(seen.toString().contains("$ rm tenrex-*.apk lemux-*.apk # allowed once, 3:00 PM|"));
+    }
+
+    @Test
+    public void theTerminalScreenGoesAlongAndIsRemembered() {
+        chelus.send("Why?", Collections.emptyList(), "$ make\nerror 2");
+        assertEquals("/home", last().screen);
+        clock.run(9000);
+        assertTrue(last().text.startsWith("I got 2 lines from your terminal."));
+        long id = chelus.open.id;
+        chelus.openChat(id);
+        clock.run(100);
+        assertEquals("/home", chelus.open.items.get(0).screen);
+    }
 }

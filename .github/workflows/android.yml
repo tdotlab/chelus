@@ -36,25 +36,45 @@ jobs:
           echo "CHELUS_KEYSTORE=$key" >> "$GITHUB_ENV"
           echo "CHELUS_BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Make the Linux base
+        working-directory: android
+        run: |
+          pids=()
+          for pair in arm64:aarch64 arm32:arm x64:x86_64; do
+            python3 base/build-base.py "${pair#*:}" "app/src/${pair%:*}/assets" > "base-${pair%:*}.log" 2>&1 & pids+=($!)
+          done
+          bad=0
+          for p in "${pids[@]}"; do wait "$p" || bad=1; done
+          cat base-*.log
+          exit $bad
       - name: Test and build
         working-directory: android
-        run: ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
+        run: ./gradlew --no-daemon testArm64ReleaseUnitTest lintArm64Release assembleRelease
       - name: Check the APK
         working-directory: android
         run: |
-          apk="chelus-test-$CHELUS_BUILD.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
           tools=$(ls -d "$ANDROID_HOME"/build-tools/36.0.0)
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
-          "$tools/zipalign" -c -v 4 "$apk" | tail -1
+          for chip in arm64 arm32 x64; do
+            apk="chelus-test-$CHELUS_BUILD-$chip.apk"
+            cp "app/build/outputs/apk/$chip/release/app-$chip-release.apk" "$apk"
+            "$tools/apksigner" verify --verbose --print-certs "$apk"
+            "$tools/zipalign" -c -P 16 -v 4 "$apk" | tail -1
+            unzip -lv "$apk"
+          done
           "$tools/aapt2" dump badging "$apk" | grep -E "^package|dkVersion|uses-permission|launchable" || true
-          unzip -lv "$apk"
-          ls -l "$apk"
-          sha256sum "$apk"
-          echo "APK=android/$apk" >> "$GITHUB_ENV"
+          ls -l chelus-test-*.apk
+          sha256sum chelus-test-*.apk
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          path: ${{ env.APK }}
+          path: android/chelus-test-${{ github.run_number }}-arm64.apk
+          archive: false
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: android/chelus-test-${{ github.run_number }}-arm32.apk
+          archive: false
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: android/chelus-test-${{ github.run_number }}-x64.apk
           archive: false
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
@@ -76,7 +96,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: chelus-test-*.apk
+          pattern: chelus-test-*-x64.apk
           path: apk
           merge-multiple: true
       - name: Let the emulator use the processor directly

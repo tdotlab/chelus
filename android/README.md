@@ -1,18 +1,20 @@
 # Chelus for Android
 
 The Chelus app: one app, with chat and a terminal over the same home folder. Plain Android views in
-Java, no libraries, so the app itself stays around 0.1 MB.
+Java, no outside libraries, so nearly all of the download is the small Linux system it carries.
 
 **Where it stands:** chat works against a **stand-in**. `StandIn.java` plays a few scenes over the
 same messages the real `chelus app` will use ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)). It
-can't think, go online or run anything, and the app says so on screen. The terminal, first run,
-storage, jobs and notifications are not built yet.
+can't think, go online or run anything, and the app says so on screen. The **terminal is real**: bash,
+`apt` and `pkg` from a trimmed Termux. The first run, storage, jobs and notifications are not built
+yet. Everything so far has run on emulators only, never on a phone.
 
 ## Get a test build
 
 Every push that touches `android/` builds one. On GitHub, open **Actions**, then **Android app**,
-then the newest run with a green check. Under **Artifacts**, `chelus-test-N.apk` is the app. You have
-to be signed in to GitHub to download it.
+then the newest run with a green check. Under **Artifacts**, `chelus-test-N-arm64.apk` is the app for
+nearly every phone of the last years, and `-arm32.apk` for small ones that still run 32-bit Android,
+like the Galaxy A10e (`-x64.apk` is for emulators). You have to be signed in to GitHub to download it.
 
 Test builds are signed with a throwaway key that lives only in the build cache, so a newer one
 normally installs over an older one. If Android refuses with a "conflict" message, the cache was
@@ -24,10 +26,12 @@ With JDK 17 and the Android SDK (platform 36):
 
 ```sh
 cd android
-./gradlew testReleaseUnitTest assembleRelease
+python3 base/build-base.py aarch64 app/src/arm64/assets   # needs dpkg-deb
+./gradlew testArm64ReleaseUnitTest assembleArm64Release
 ```
 
-The APK lands in `app/build/outputs/apk/release/`, signed with your machine's debug key.
+The APK lands in `app/build/outputs/apk/arm64/release/`, signed with your machine's debug key. Without
+the first line it still builds, and the terminal runs Android's own bare shell instead.
 
 ## Code map (`app/src/main/java/com/chelus/`)
 
@@ -37,6 +41,11 @@ The APK lands in `app/build/outputs/apk/release/`, signed with your machine's de
 - `ui/`: colors and type (`Look`), the logo as status light (`Mark`), Markdown (`Markdown`, `Prose`).
 - `MainActivity` is the only screen. The header stays put while chat and terminal trade places.
   `Transcript`, `AskPanel`, `Composer`, `Drawer`, `Inside` and `Sheet` are its parts.
+- `term/`: `Base` unpacks the Linux system once, `Shell` is the one shell behind the terminal, and
+  `Above` prints Chelus's commands above its prompt. `TerminalPane` is what you see of it.
+- `../terminal/` (module): Termux's terminal engine and view. Its README lists what was changed.
+- `../base/`: `build-base.py` makes the Linux system from Termux's prebuilt packages. `files/` is what
+  Chelus adds, above all `retarget`, which renames each package that `apt` installs later.
 - `ci/walk.py` taps through the app on an emulator, takes pictures and fails on a crash.
 
 ## Things that must stay as they are
@@ -52,5 +61,11 @@ The APK lands in `app/build/outputs/apk/release/`, signed with your machine's de
 ## License
 
 MIT, like the rest of this repository. The title font, Libre Caslon Display, is under the SIL Open
-Font License (`app/src/main/assets/caslon-license.txt`). No Termux code is in here so far. If some
-comes in with the terminal, its license goes next to it.
+Font License (`app/src/main/assets/caslon-license.txt`). The terminal engine in `terminal/` comes from
+[termux-app](https://github.com/termux/termux-app) and is Apache 2.0 (`terminal/LICENSE`); none of
+Termux's GPL app code is used.
+
+The programs in the Linux system are separate works under their own licenses, many of them GPL. They
+are Termux's builds with one name changed. Their license texts are on the phone under
+`$PREFIX/share/doc` and `$PREFIX/share/LICENSES`, and their sources and build recipes are at
+[termux-packages](https://github.com/termux/termux-packages).

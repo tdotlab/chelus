@@ -57,6 +57,7 @@ public final class StandIn implements Link {
     private final Now now;
     private Ear ear;
     private final List<Chat> chats = new ArrayList<>();
+    private String folder = "";
     private long nextChat = 1;
     private int next;
 
@@ -107,6 +108,7 @@ public final class StandIn implements Link {
         }
         switch (method) {
             case "hello":
+                folder = p.optString("folder");
                 yes(call, json("protocol", 1, "chelus", "stand-in", "session", fresh().id,
                         "running", new JSONArray(), "approvals", new JSONArray()));
                 break;
@@ -120,11 +122,18 @@ public final class StandIn implements Link {
                 chat.turn = chat.id + "." + (++chat.turns);
                 chat.updated = now.seconds();
                 String text = p.optString("text");
-                chat.rows.add(json("kind", "you", "turn", chat.turn, "text", text, "at", now.seconds()));
+                JSONObject you = json("kind", "you", "turn", chat.turn, "text", text, "at", now.seconds());
+                JSONObject screen = p.optJSONObject("terminal");
+                int lines = 0;
+                if (screen != null) {
+                    lines = screen.optString("text").split("\n").length;
+                    put(you, "terminal", json("folder", screen.optString("folder"), "lines", lines));
+                }
+                chat.rows.add(you);
                 yes(call, json("turn", chat.turn));
                 out(json("event", "turn.start", "turn", chat.turn, "session", chat.id));
-                if (chat.title.isEmpty()) chat.title = shorten(text.split("\n")[0], 40);
-                play(chat, text);
+                if (chat.title.isEmpty()) chat.title = text.isEmpty() ? "From the terminal" : shorten(text.split("\n")[0], 40);
+                play(chat, text, lines);
                 break;
             }
             case "chat.stop":
@@ -135,6 +144,10 @@ public final class StandIn implements Link {
                 }
                 break;
             case "approval.answer": answer(call, p); break;
+            case "shell.folder":
+                folder = p.optString("path");
+                yes(call, json("folder", folder));
+                break;
             default: no(call, "unsupported", "The stand-in doesn't know " + method + ".");
         }
     }
@@ -187,26 +200,38 @@ public final class StandIn implements Link {
             return this;
         }
 
-        Scene step(String title, String summary, long takes, String status) {
-            return step(turn + "." + (++next), title, summary, takes, status, false);
+        /** A command, with what it prints. */
+        Scene shell(String command, String output, String summary, long takes, int exit) {
+            return step(turn + "." + (++next), command, true, output, summary, takes, exit == 0 ? "done" : "failed", exit, false);
         }
 
-        Scene step(String id, String title, String summary, long takes, String status, boolean asked) {
-            JSONObject row = json("kind", "step", "turn", turn, "step", id, "title", title);
+        Scene step(String title, String summary, long takes, String status) {
+            return step(turn + "." + (++next), title, false, "", summary, takes, status, 0, false);
+        }
+
+        Scene step(String id, String title, boolean command, String output, String summary, long takes, String status,
+                   int exit, boolean asked) {
+            JSONObject row = json("kind", "step", "turn", turn, "step", id, "title", title,
+                    "tool", command ? "run_shell" : asked ? "edit_file" : "read_file");
             if (asked) put(row, "approval", json("choice", "once"));
             run(() -> {
                 JSONObject e = json("event", "step.start", "turn", turn, "session", chat.id, "step", id,
-                        "tool", "run_shell", "title", title, "by", "chelus", "at", now.seconds());
+                        "tool", command ? "run_shell" : asked ? "edit_file" : "read_file", "title", title, "by", "chelus", "at", now.seconds());
+                if (command) {
+                    put(e, "command", title);
+                    put(e, "folder", folder);
+                }
                 if (asked) put(e, "approval", json("choice", "once", "at", now.seconds()));
                 out(e);
             });
             at += takes;
+            if (!output.isEmpty()) run(() -> out(json("event", "step.output", "step", id, "text", output)));
             run(() -> {
                 put(row, "status", status);
                 put(row, "ok", status.equals("done"));
                 put(row, "summary", summary);
                 chat.rows.add(row);
-                out(json("event", "step.end", "step", id, "status", status, "summary", summary));
+                out(json("event", "step.end", "step", id, "status", status, "summary", summary, "exit_code", exit));
             });
             at += 150;
             return this;
@@ -250,7 +275,7 @@ public final class StandIn implements Link {
                 chat.after = yes -> {
                     if (!yes) {
                         String said = command.isEmpty() ? title : command;
-                        chat.rows.add(json("kind", "step", "turn", turn, "step", step, "title", said,
+                        chat.rows.add(json("kind", "step", "turn", turn, "step", step, "title", said, "tool", tool,
                                 "status", "denied", "ok", false, "summary", "You said no",
                                 "approval", json("choice", "deny")));
                         out(json("event", "step.end", "step", step, "status", "denied", "summary", "You said no"));
@@ -283,13 +308,17 @@ public final class StandIn implements Link {
         out(more);
     }
 
-    private void play(Chat chat, String text) {
+    private void play(Chat chat, String text, int lines) {
         final String t = text.toLowerCase(java.util.Locale.ROOT);
         final Scene s = new Scene(chat);
         if (t.contains("eating")) {
-            s.step("df -h /data", "6.1 GB free of 256 GB", 700, "done")
-                    .step("du -sh ~/storage/*", "Downloads 4.1 GB, Pictures 1.2 GB", 1300, "done")
-                    .step("ls -lS ~/storage/downloads", "41 files, five of them old APKs", 600, "done")
+            s.shell("df -h /data", "Filesystem       Size  Used Avail Use% Mounted on\n/dev/block/dm-8  228G  222G  6.1G  98% /data\n",
+                            "6.1 GB free of 256 GB", 700, 0)
+                    .shell("du -sh ~/storage/*", "4.1G\tstorage/downloads\n1.2G\tstorage/pictures\n",
+                            "Downloads 4.1 GB, Pictures 1.2 GB", 1300, 0)
+                    .shell("ls -lS ~/storage/downloads | head -4", "total 4298112\n-rw-rw---- 1 u0 media 1932735283 Nov 30 tour.mp4\n"
+                            + "-rw-rw---- 1 u0 media  367001600 Nov 12 lemux-0.9.apk\n-rw-rw---- 1 u0 media  356515840 Dec  2 tenrex-0.7.apk\n",
+                            "41 files, five of them old APKs", 600, 0)
                     .say("Your Downloads folder, mostly. It holds 4.1 GB, and 1.6 GB of that is five old installers. "
                             + "Those apps are already on the phone, so the files do nothing now. The rest is video.")
                     .pause(300)
@@ -297,7 +326,7 @@ public final class StandIn implements Link {
                             "~/storage/downloads", "$ rm tenrex-*.apk lemux-*.apk\n(timeout: 120s)",
                             "These are five old installers, and deleting them frees 1.6 GB.", true, yes -> {
                                 Scene n = then(chat);
-                                if (yes) n.step(n.turn + "." + (++next), "rm tenrex-*.apk lemux-*.apk", "Five files removed", 1200, "done", true)
+                                if (yes) n.step(n.turn + "." + (++next), "rm tenrex-*.apk lemux-*.apk", true, "", "Five files removed", 1200, "done", 0, true)
                                         .say("Done. That gave you 1.6 GB back, and Downloads is down to 2.5 GB.").done();
                                 else n.say("Fine, I left all five where they are.").done();
                             });
@@ -314,18 +343,18 @@ public final class StandIn implements Link {
                             "This skips the backup when your notes haven't changed, and dates each copy.",
                             false, yes -> {
                                 Scene n = then(chat);
-                                if (yes) n.step(n.turn + "." + (++next), "Edit bin/backup-notes", "3 lines added, 1 removed", 500, "done", true)
+                                if (yes) n.step(n.turn + "." + (++next), "Edit bin/backup-notes", false, "", "3 lines added, 1 removed", 500, "done", 0, true)
                                         .say("Changed. The next backup is Sunday at 9:00 PM.").done();
                                 else n.say("Okay, the script stays as it was.").done();
                             });
         } else if (t.contains("that fails")) {
-            s.step("ping -c1 backup", "unknown host backup", 900, "failed")
-                    .step("cat ~/.ssh/config", "No such file or directory", 400, "failed")
-                    .step("ls ~/bin", "backup-notes, today", 400, "done")
+            s.shell("ping -c1 backup", "ping: unknown host backup\n", "unknown host backup", 900, 2)
+                    .shell("cat ~/.ssh/config", "cat: .ssh/config: No such file or directory\n", "No such file or directory", 400, 1)
+                    .shell("ls ~/bin", "backup-notes  today\n", "backup-notes, today", 400, 0)
                     .say("I couldn't reach `backup`. There is no entry for it in your SSH config, so the phone doesn't "
                             + "know where to look. Give me its address and I'll add it.").done();
         } else if (t.contains("lose the connection")) {
-            s.step("df -h /data", "6.1 GB free of 256 GB", 600, "done")
+            s.shell("df -h /data", "/dev/block/dm-8  228G  222G  6.1G  98% /data\n", "6.1 GB free of 256 GB", 600, 0)
                     .run(() -> out(json("event", "turn.waiting", "turn", s.turn, "attempt", 1, "of", 2,
                             "retry_at", now.seconds() + 4,
                             "error", json("type", "offline", "message", "The phone lost its connection."))))
@@ -344,6 +373,9 @@ public final class StandIn implements Link {
             later.after(when, () -> out(json("event", "job.done", "run", ++next, "job", "seed", "name", "Morning reading",
                     "status", "ok", "finished_at", now.seconds(),
                     "text", "Three papers worth opening today. The first one is short.")));
+        } else if (lines > 0) {
+            s.say("I got " + (lines == 1 ? "one line" : lines + " lines") + " from your terminal. The real Chelus will "
+                    + "read them and answer. I'm only a stand-in, so I can't.").done();
         } else {
             int files = 0;
             for (String line : text.split("\n")) if (line.startsWith("/")) files++;

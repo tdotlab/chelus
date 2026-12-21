@@ -87,7 +87,7 @@ final class Inside extends FrameLayout {
         row(second, "Size of the app", mb(new File(c.getApplicationInfo().sourceDir).length()), null);
         memory = row(second, "Memory in use", "", null);
 
-        TextView later = look.prose("The terminal comes next. Memory, notes, skills, jobs, storage and the model "
+        TextView later = look.prose("Memory, notes, skills, jobs, storage and the model "
                 + "each get a row here as they're built.", 13, look.mute);
         LinearLayout third = group(in);
         later.setPadding(0, look.px(10), 0, 0);

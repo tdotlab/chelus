@@ -16,6 +16,7 @@ import android.widget.TextView;
 
 import com.chelus.link.Chelus;
 import com.chelus.link.Conversation;
+import com.chelus.term.Shell;
 import com.chelus.ui.Look;
 import com.chelus.ui.Prose;
 
@@ -34,13 +35,15 @@ final class Transcript extends ListView {
 
     private final Look look;
     private final Chelus chelus;
+    private final Shell shell;
     private final Acts acts;
     private final Rows rows = new Rows();
 
-    Transcript(Context c, Look look, Chelus chelus, Acts acts) {
+    Transcript(Context c, Look look, Chelus chelus, Shell shell, Acts acts) {
         super(c);
         this.look = look;
         this.chelus = chelus;
+        this.shell = shell;
         this.acts = acts;
         setDivider(new ColorDrawable(0));
         setDividerHeight(look.px(10));
@@ -139,6 +142,7 @@ final class Transcript extends ListView {
         @Override
         void bind(Conversation.Item it) {
             StringBuilder names = new StringBuilder();
+            if (!it.screen.isEmpty()) names.append("Terminal, ").append(shell.shown(it.screen));
             for (String f : it.files) names.append(names.length() == 0 ? "" : "\n").append(new File(f).getName());
             files.setText(names);
             files.setVisibility(names.length() == 0 ? GONE : VISIBLE);

@@ -4,3 +4,5 @@ local.properties
 *.keystore
 *.jks
 *.apk
+# Built by base/build-base.py
+app/src/*/assets/base.*

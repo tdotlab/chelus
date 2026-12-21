@@ -1,0 +1,27 @@
+#!/data/data/com.chelus/files/usr/bin/bash
+# apt runs this just before it installs, with the packages' paths on stdin. They were built for
+# Termux and have its app folder written into them. The two names are the same length, so changing
+# one for the other moves nothing inside a program.
+set -eu
+export LC_ALL=C
+old=com.termux
+new=com.chelus
+while read -r deb; do
+	[ -f "$deb" ] || continue
+	dir=$(mktemp -d "${TMPDIR:-/data/data/com.chelus/files/usr/tmp}/retarget.XXXXXX")
+	dpkg-deb -R "$deb" "$dir/p"
+	if [ -d "$dir/p/data/data/$old" ]; then
+		mv "$dir/p/data/data/$old" "$dir/p/data/data/$new"
+		grep -rlZF "$old" "$dir/p" | xargs -0 -r sed -i "s/com\.termux/$new/g"
+		find "$dir/p" -type l -lname "*$old*" | while read -r link; do
+			to=$(readlink "$link")
+			ln -sfn "${to//$old/$new}" "$link"
+		done
+		if [ -f "$dir/p/DEBIAN/md5sums" ]; then
+			(cd "$dir/p" && find data -type f -print0 | xargs -0 -r md5sum > DEBIAN/md5sums)
+		fi
+		dpkg-deb -Znone --root-owner-group -b "$dir/p" "$dir/new.deb" > /dev/null
+		mv -f "$dir/new.deb" "$deb"
+	fi
+	rm -rf "$dir"
+done

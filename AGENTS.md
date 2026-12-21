@@ -28,7 +28,7 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 - `tests/*.rs`: Rust integration tests (mocked HTTP, no live API calls).
 
 ### Android app (`android/`)
-- One Java app, plain views, no libraries: chat now (against a stand-in for Chelus), terminal next. Rules and code map: [android/README.md](android/README.md). Built and walked through on emulators by `.github/workflows/android.yml`.
+- One Java app, plain views, no libraries: chat (against a stand-in for Chelus) and a terminal on a trimmed Termux. Rules and code map: [android/README.md](android/README.md). Built and walked through on emulators by `.github/workflows/android.yml`.
 
 ### Supporting directories
 - `legacy/`: frozen Python 3.11+ stdlib-only Chelus Legacy (`legacy/chelus/`, `legacy/tests/`, `legacy/scripts/`, `legacy/chelus.sh`). Run tests from inside `legacy/`.
@@ -42,5 +42,5 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 
 - Rust flagship: `cargo test`
 - Product site: `python3 -m unittest discover -s website/tests`
-- Android app: `cd android && ./gradlew testReleaseUnitTest lintRelease assembleRelease` (needs the Android SDK; GitHub Actions runs it too)
+- Android app: `cd android && ./gradlew testArm64ReleaseUnitTest lintArm64Release assembleRelease` (needs the Android SDK; GitHub Actions runs it too)
 - Chelus Legacy (only when touched): `cd legacy && python3 -m unittest discover -s tests -t .`

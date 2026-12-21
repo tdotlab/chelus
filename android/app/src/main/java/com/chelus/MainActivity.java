@@ -23,6 +23,7 @@ import android.widget.Toast;
 import com.chelus.link.Chelus;
 import com.chelus.link.Conversation;
 import com.chelus.link.StandIn;
+import com.chelus.term.Shell;
 import com.chelus.ui.Look;
 import com.chelus.ui.Mark;
 import com.chelus.ui.Prose;
@@ -50,7 +51,9 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     private Mark mark;
     private TextView status;
     private ImageView swap;
-    private View chat, terminal, empty;
+    private View chat, empty;
+    private TerminalPane terminal;
+    private Shell shell;
     private Transcript transcript;
     private AskPanel ask;
     private Composer composer;
@@ -67,6 +70,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         super.onCreate(old);
         look = new Look(this);
         chelus = ((App) getApplication()).chelus();
+        shell = ((App) getApplication()).shell();
 
         root = new FrameLayout(this);
         root.setBackgroundColor(look.bg);
@@ -77,7 +81,11 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         FrameLayout stage = new FrameLayout(this);
         stage.setClipChildren(false);
         stage.addView(chat = chat());
-        stage.addView(terminal = terminal());
+        terminal = new TerminalPane(this, look, shell, ((App) getApplication()).base(), text -> {
+            showTerminal(false);
+            composer.addScreen(text);
+        });
+        stage.addView(terminal);
         column.addView(stage, new LinearLayout.LayoutParams(FULL, 0, 1));
         root.addView(column);
         inside = new Inside(this, look, chelus, new Inside.Acts() {
@@ -98,6 +106,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
 
         if (old != null) {
             ArrayList<String> files = old.getStringArrayList("files");
+            if (old.getString("screen") != null) composer.addScreen(old.getString("screen"));
             if (files != null) for (String f : files) composer.addFile(f);
             if (old.getBoolean("inside")) inside.open();
             onTerminal = old.getBoolean("terminal");
@@ -112,6 +121,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putStringArrayList("files", composer.files());
+        out.putString("screen", composer.screen());
         out.putBoolean("inside", inside.isOpen());
         out.putBoolean("terminal", onTerminal);
     }
@@ -119,6 +129,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     @Override
     protected void onDestroy() {
         chelus.unwatch(this);
+        terminal.gone();
         super.onDestroy();
     }
 
@@ -167,7 +178,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setClipChildren(false);
         FrameLayout talk = new FrameLayout(this);
-        transcript = new Transcript(this, look, chelus, new Transcript.Acts() {
+        transcript = new Transcript(this, look, chelus, shell, new Transcript.Acts() {
             @Override public void retry() { chelus.retry(); }
 
             @Override public void held(Conversation.Item it) { hold(it); }
@@ -179,8 +190,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         c.addView(ask, new LinearLayout.LayoutParams(FULL, WRAP));
         composer = new Composer(this, look, speech().resolveActivity(getPackageManager()) != null, new Composer.Acts() {
             @Override
-            public void send(String text, List<String> files) {
-                chelus.send(text, files);
+            public void send(String text, List<String> files, String screen) {
+                chelus.send(text, files, screen);
                 transcript.toEnd();
             }
 
@@ -222,18 +233,6 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         return s;
     }
 
-    private View terminal() {
-        LinearLayout t = new LinearLayout(this);
-        t.setOrientation(LinearLayout.VERTICAL);
-        t.setGravity(Gravity.BOTTOM);
-        t.setBackgroundColor(0xFF0F0F0F);
-        t.setPadding(look.px(16), 0, look.px(16), look.px(16));
-        t.addView(look.mono("The terminal isn't in this build. It comes next, in this same spot, and shares its home "
-                + "folder and packages with chat.", 12, 0xFFECECEC));
-        t.setClickable(true);
-        return t;
-    }
-
     // ---- Moving around
 
     private void showTerminal(boolean show) {
@@ -241,6 +240,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         if (show) composer.hideKeyboard();
         chat.setVisibility(show ? View.INVISIBLE : View.VISIBLE);
         terminal.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+        terminal.show(show);
         swap.setImageResource(show ? R.drawable.ic_chat : R.drawable.ic_terminal);
         swap.setContentDescription(show ? "Back to chat" : "Terminal");
         bars();
@@ -264,7 +264,9 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         else if (page != null) closePage();
         else if (drawer.isOpen()) drawer.close();
         else if (inside.isOpen()) closeInside();
-        else if (onTerminal) showTerminal(false);
+        else if (onTerminal) {
+            if (!terminal.back()) showTerminal(false);
+        }
         else moveTaskToBack(true);
     }
 
@@ -273,7 +275,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     private void bars() {
         boolean in = inside.isOpen();
         boolean askUp = !in && !onTerminal && ask.up();
-        int top = in ? look.fill : look.bg, bottom = askUp ? look.fill : onTerminal && !in ? 0xFF0F0F0F : look.bg;
+        int top = in ? look.fill : look.bg, bottom = askUp ? look.fill : onTerminal && !in ? TerminalPane.BLACK : look.bg;
         getWindow().setStatusBarColor(top);
         getWindow().setNavigationBarColor(bottom);
         int f = 0;
@@ -397,7 +399,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     private void bring(Uri u) {
         File to = null;
         try {
-            File dir = new File(getFilesDir(), "home/attachments");
+            File dir = new File(((App) getApplication()).base().home, "attachments");
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no folder");
             to = free(dir, name(u));
             try (InputStream in = getContentResolver().openInputStream(u); OutputStream out = new FileOutputStream(to)) {

@@ -1,0 +1,8 @@
+# Leave out what a phone short on space doesn't need. Licenses stay.
+path-exclude=/data/data/com.chelus/files/usr/share/man/*
+path-exclude=/data/data/com.chelus/files/usr/share/info/*
+path-exclude=/data/data/com.chelus/files/usr/share/locale/*
+path-exclude=/data/data/com.chelus/files/usr/share/gtk-doc/*
+path-exclude=/data/data/com.chelus/files/usr/share/doc/*
+path-include=/data/data/com.chelus/files/usr/share/doc/*/copyright
+path-include=/data/data/com.chelus/files/usr/share/doc/*/LICENSE*

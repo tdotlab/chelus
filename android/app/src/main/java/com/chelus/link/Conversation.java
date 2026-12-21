@@ -29,6 +29,8 @@ public final class Conversation {
         /** A small line above the text, such as the job it came from. */
         public String label = "";
         public final List<String> files = new ArrayList<>();
+        /** The folder of the terminal screen that went along with the message, or "". */
+        public String screen = "";
         public final List<Step> steps = new ArrayList<>();
         public Problem problem;
         /** Problem only: Chelus is trying again by itself. */
@@ -49,19 +51,21 @@ public final class Conversation {
         /** The one line a trail folds into. */
         public String headline() {
             int failed = 0, denied = 0;
-            boolean allowed = false;
+            boolean allowed = false, change = false;
             Step now = null;
             for (Step s : steps) {
                 if (s.running()) now = s;
                 if (s.status.equals("failed")) failed++;
                 if (s.status.equals("denied")) denied++;
                 allowed |= s.asked;
+                change |= s.asked && !s.tool.isEmpty() && !s.tool.equals("run_shell");
             }
             if (now != null) return "Working: " + now.title.replace('\n', ' ');
             int n = steps.size() - denied;
-            if (n == 0) return denied == 1 ? "You denied one command" : "You denied " + denied + " commands";
+            String thing = change ? "change" : "command";
+            if (n == 0) return "You denied " + (denied == 1 ? "one " + thing : denied + " " + thing + "s");
             String line = allowed
-                    ? "Ran " + (n == 1 ? "one command" : n + " commands") + " you allowed"
+                    ? (change ? "Made " : "Ran ") + (n == 1 ? "one " + thing : n + " " + thing + "s") + " you allowed"
                     : "Looked around in " + (n == 1 ? "one step" : n + " steps");
             if (failed == 1) line += n == 1 ? ", and it failed" : ", one failed";
             else if (failed > 1) line += ", " + failed + " failed";
@@ -73,6 +77,7 @@ public final class Conversation {
         public String id;
         public String title = "";
         public String summary = "";
+        public String tool = "";
         /** running, done, failed, stopped or denied. */
         public String status = "running";
         /** It needed an OK. */
@@ -165,11 +170,16 @@ public final class Conversation {
             JSONObject r = rows.optJSONObject(i);
             if (r == null) continue;
             switch (r.optString("kind")) {
-                case "you": you(r.optString("text")); break;
+                case "you": {
+                    JSONObject t = r.optJSONObject("terminal");
+                    you(r.optString("text")).screen = t == null ? "" : t.optString("folder", "~");
+                    break;
+                }
                 case "chelus": add(Kind.CHELUS, "").text = r.optString("text"); break;
                 case "step": {
                     Step s = step(r.optString("step"), r.has("approval"));
                     s.title = r.optString("title");
+                    s.tool = r.optString("tool");
                     s.summary = text(r, "summary");
                     s.status = r.has("status") ? r.optString("status") : r.optBoolean("ok", true) ? "done" : "failed";
                     break;
@@ -247,6 +257,7 @@ public final class Conversation {
             case "step.start": {
                 Step s = step(e.optString("step"), e.has("approval"));
                 s.title = e.optString("title");
+                s.tool = e.optString("tool");
                 s.status = "running";
                 return true;
             }
@@ -256,6 +267,7 @@ public final class Conversation {
                 Step s = step(sid, known);
                 if (s.title.isEmpty()) s.title = text(e, "title");
                 if (s.title.isEmpty() && known) s.title = asked.command.isEmpty() ? asked.title : asked.command;
+                if (known) s.tool = asked.tool;
                 s.summary = text(e, "summary");
                 s.status = e.optString("status", "done");
                 return true;

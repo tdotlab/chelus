@@ -23,6 +23,19 @@ android {
         versionName "0.1.${System.getenv('CHELUS_BUILD') ?: '0'}"
     }
 
+    // The Linux base is built per processor, so each phone only carries its own. ci puts it in
+    // src/<name>/assets. Without it the app still runs, on Android's own shell.
+    flavorDimensions 'chip'
+    productFlavors {
+        arm64 { ndk { abiFilters 'arm64-v8a' } }
+        arm32 { ndk { abiFilters 'armeabi-v7a' } }
+        x64 { ndk { abiFilters 'x86_64' } } // for the emulator
+    }
+
+    androidResources {
+        noCompress 'zip'
+    }
+
     signingConfigs {
         test {
             if (testKey) {
@@ -61,7 +74,8 @@ android {
 }
 
 dependencies {
-    // Nothing ships in the app but its own code. These are for tests on the build machine.
+    implementation project(':terminal')
+    // Nothing else ships in the app. These are for tests on the build machine.
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }

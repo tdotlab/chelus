@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- For the terminal and Chelus. Programs they run have the app's own permissions. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Android 11 and later hide other apps from us unless we say what we look for. -->
     <queries>
         <intent>

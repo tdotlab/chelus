@@ -7,6 +7,7 @@ Installs the APK, taps what a person would tap, and fails if a screen doesn't sh
 or the app crashes. Only needs adb and Python's own library.
 """
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -76,6 +77,38 @@ def hold(what):
     x, y = str(x1 + 40), str(y1 + 20)
     adb("shell", "input", "swipe", x, y, x, y, "900")
     time.sleep(.6)
+
+
+def type_(text):
+    adb("shell", "input text " + shlex.quote(text.replace(" ", "%s")))
+
+
+def enter(command):
+    type_(command)
+    adb("shell", "input", "keyevent", "ENTER")
+
+
+def private(path):
+    """Reads one of the app's own files. Emulators let adb be root; phones don't."""
+    return adb("shell", "su", "0", "cat", f"/data/data/{PKG}/files/{path}", check=False)
+
+
+def ask_shell(name, command, wait=30):
+    """Runs a command in the app's terminal and returns what it printed. Fails if it failed."""
+    enter(f"({command}) >~/{name}.txt 2>&1; echo exit $? >>~/{name}.txt")
+    end = time.time() + wait
+    said = ""
+    while time.time() < end:
+        said = private(f"home/{name}.txt")
+        if re.search(r"^exit \d+$", said, re.M):
+            break
+        time.sleep(1)
+    print(f"--- {command}\n{said.strip()}\n---")
+    if not said.rstrip().endswith("exit 0"):
+        shot("failed")
+        print(adb("logcat", "-d", "-s", "Chelus base", "linker", "DEBUG", check=False)[-6000:])
+        raise SystemExit(f"{name} failed")
+    return said
 
 
 def back():
@@ -156,8 +189,8 @@ gone("More choices")
 shot("ask-edit")
 tap("Deny")
 see("the script stays as it was", 30)
-see("You denied one command")
-tap("You denied one command")
+see("You denied one change")
+tap("You denied one change")
 see("You said no")
 shot("denied")
 
@@ -168,11 +201,12 @@ shot("failed-steps")
 
 new_chat()
 tap("Hit a rate limit")
-see("Try again in", 30)
-shot("rate-limit")
+time.sleep(4)
+shot("rate-limit")  # The button counts down, so the screen won't hold still for a dump until it's done.
+see("Try again", 60)
 new_chat()
 tap("Lose the connection")
-see("Trying again in", 30)
+time.sleep(2.5)
 shot("waiting")
 see("Still no connection", 30)
 see("Try again")
@@ -217,11 +251,55 @@ tap("Conversations")
 tap("Fix the notes backup")
 see("unchanged since Friday")
 shot("history")
+
+# The terminal: a real shell, with Chelus's commands in the same place.
 tap("Terminal")
-see("The terminal isn't in this build")
+see("ask about this")
+see("bash  ~", 120)
+time.sleep(1)
+print(adb("logcat", "-d", "-s", "Chelus base", check=False)[-5000:])
+ask_shell("about", "uname -sm; bash --version | head -1; echo $PATH $HOME; dpkg -l | tail -n +6 | wc -l; "
+                   "du -sm $PREFIX; ls -ld /data/data/com.chelus/files/usr/bin/apt")
+ask_shell("scripts", "printf '#!/bin/sh\\necho script ok\\n' > t.sh; chmod +x t.sh; ./t.sh; rm t.sh; type am; dpkg --audit")
+enter("clear")
+enter("uname -sm")
+enter("cd $PREFIX/etc; ls | head -5")
+see("files/usr/etc")
+type_("echo half typed")
+time.sleep(.8)
 shot("terminal")
 back()
 see("unchanged since Friday")
+new_chat()
+tap("What's eating my storage?")
+see("Run a shell command on the phone", 40)
+time.sleep(.6)
+tap("Allow once")
+see("Downloads is down to 2.5 GB", 30)
+tap("Terminal")
+time.sleep(1.5)
+shot("terminal-shared")
+tap("Control")
+type_("c")
+enter("cd")
+see("bash  ~")
+memory("with the terminal")
+enter("clear; pkg install -y jq")
+time.sleep(12)
+shot("terminal-install")
+ask_shell("install", "command -v jq || pkg install -y jq; echo '{\"a\": 41}' | jq '.a + 1'; dpkg -s jq | head -3; "
+                     "! grep -rl com.termux $PREFIX/bin/jq $PREFIX/lib/libjq.so", 240)
+enter("clear")
+tap("ask about this")
+see("Terminal,")
+time.sleep(1)
+shot("ask-about-this")
+tap("Message Chelus")
+adb("shell", "input", "text", "why")
+tap("Send")
+see("from your terminal", 30)
+back()
+shot("asked-about-this")
 tap("Open Chelus")
 see("Memory in use")
 time.sleep(1.5)
@@ -233,6 +311,10 @@ shot("inside-light")
 back()
 time.sleep(.5)
 shot("history-light")
+tap("Terminal")
+time.sleep(1)
+shot("terminal-light")
+back()
 new_chat()
 tap("What's eating my storage?")
 see("Run a shell command on the phone", 40)

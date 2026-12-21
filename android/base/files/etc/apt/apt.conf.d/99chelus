@@ -1,0 +1,6 @@
+// The packages come from Termux's repository, so each gets the app's name before it is installed.
+DPkg::Pre-Install-Pkgs { "/data/data/com.chelus/files/usr/libexec/chelus/retarget"; };
+// "Recommended" extras can be ten times the size of what was asked for.
+APT::Install-Recommends "false";
+APT::Keep-Downloaded-Packages "false";
+Acquire::Languages "none";

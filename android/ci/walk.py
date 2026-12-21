@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Walks through the app on a running emulator and takes a picture of each screen.
+
+    walk.py APK OUT_FOLDER
+
+Installs the APK, taps what a person would tap, and fails if a screen doesn't show what it should
+or the app crashes. Only needs adb and Python's own library.
+"""
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PKG = "com.chelus"
+apk, out = sys.argv[1], Path(sys.argv[2])
+out.mkdir(parents=True, exist_ok=True)
+
+
+def adb(*args, check=True, binary=False, timeout=90):
+    r = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+    if check and r.returncode:
+        raise SystemExit(f"adb {' '.join(args)}: {r.stderr.decode()}{r.stdout.decode()}")
+    return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+def nodes():
+    for _ in range(8):
+        adb("shell", "rm", "-f", "/sdcard/ui.xml", check=False)
+        said = adb("shell", "uiautomator", "dump", "/sdcard/ui.xml", check=False)
+        xml = adb("shell", "cat", "/sdcard/ui.xml", check=False)
+        if xml.startswith("<?xml"):
+            return [n.attrib for n in ET.fromstring(xml).iter("node")]
+        print("  no dump yet:", said.strip()[:100])
+        time.sleep(1)
+    raise SystemExit("the screen never held still for a dump")
+
+
+def find(what, exact=False):
+    for n in nodes():
+        for s in (n.get("text", ""), n.get("content-desc", "")):
+            if s == what or (not exact and what in s):
+                return n
+    return None
+
+
+def see(what, wait=20):
+    end = time.time() + wait
+    while time.time() < end:
+        n = find(what)
+        if n:
+            return n
+        time.sleep(.4)
+    shot("failed")
+    raise SystemExit(f"never saw {what!r}")
+
+
+def gone(what):
+    if find(what):
+        shot("failed")
+        raise SystemExit(f"{what!r} should not be there")
+
+
+def tap(what, wait=20):
+    see(what, wait)
+    n = find(what, exact=True) or find(what)
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n["bounds"]))
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    time.sleep(.5)
+
+
+def hold(what):
+    n = see(what)
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n["bounds"]))
+    x, y = str(x1 + 40), str(y1 + 20)
+    adb("shell", "input", "swipe", x, y, x, y, "900")
+    time.sleep(.6)
+
+
+def back():
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(.6)
+
+
+count = 0
+
+
+def shot(name):
+    global count
+    count += 1
+    path = out / f"{count:02d}-{name}.png"
+    path.write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    print("picture", path.name)
+
+
+def new_chat():
+    tap("Conversations")
+    tap("New conversation")
+    see("This isn't Chelus yet")
+
+
+def memory(when):
+    info = adb("shell", "dumpsys", "meminfo", PKG)
+    m = re.search(r"TOTAL PSS:\s+(\d+)", info) or re.search(r"TOTAL\s+(\d+)", info)
+    print(f"memory {when}: {int(m.group(1)) / 1024:.1f} MB PSS")
+
+
+adb("install", "-r", apk, timeout=300)
+adb("logcat", "-c")
+start = adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+print("cold start", re.search(r"TotalTime: (\d+)", start).group(1), "ms")
+
+see("This isn't Chelus yet")
+shot("empty")
+memory("at rest")
+
+tap("What's eating my storage?")
+shot("working")
+see("Run this command?", 40)
+time.sleep(.6)
+shot("ask")
+tap("More choices")
+see("Always allow this exact command")
+shot("ask-more")
+tap("Allow once")
+see("Ran one command you allowed")
+see("Downloads is down to 2.5 GB", 30)
+shot("allowed")
+tap("Looked around in 3 steps")
+see("du -sh ~/storage")
+shot("trail-open")
+
+new_chat()
+tap("Write me something long")
+time.sleep(2)
+shot("streaming")
+memory("while streaming")
+see("Dictate", 60)
+shot("long")
+
+new_chat()
+tap("Write me something long")
+time.sleep(1.5)
+tap("Stop")
+see("Stopped.")
+shot("stopped")
+
+new_chat()
+tap("Change a file for me")
+see("Edit a file on the phone", 40)
+time.sleep(.6)
+gone("More choices")
+shot("ask-edit")
+tap("Deny")
+see("the script stays as it was", 30)
+see("You denied one command")
+shot("denied")
+
+new_chat()
+tap("Try something that fails")
+see("Give me its address", 40)
+shot("failed-steps")
+
+new_chat()
+tap("Hit a rate limit")
+see("Try again in", 30)
+shot("rate-limit")
+new_chat()
+tap("Lose the connection")
+see("The phone lost its connection.", 30)
+see("Try again")
+shot("offline")
+
+tap("Conversations")
+see("Fix the notes backup")
+time.sleep(.4)
+shot("drawer")
+tap("Search everything said")
+adb("shell", "input", "text", "quantizing")
+see("Reading list from arXiv")
+time.sleep(1)
+gone("Fix the notes backup")
+shot("search")
+tap("Reading list from arXiv")
+see("Want the abstracts?")
+back()
+adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
+see("Want the abstracts?")
+hold("Want the abstracts?")
+see("Select text")
+shot("hold-menu")
+back()
+gone("Select text")
+
+tap("Message Chelus")
+adb("shell", "input", "text", "hello%sthere")
+see("Send")
+time.sleep(1)
+shot("typing")
+tap("Send")
+see("only a stand-in for Chelus", 30)
+back()
+
+tap("Conversations")
+tap("Fix the notes backup")
+see("Morning reading, 8:41 AM")
+shot("history")
+tap("Terminal")
+see("The terminal isn't in this build")
+shot("terminal")
+back()
+see("Morning reading, 8:41 AM")
+tap("Open Chelus")
+see("Memory in use")
+time.sleep(1.5)
+shot("inside")
+tap("Look")
+see("Light")
+time.sleep(.8)
+shot("inside-light")
+back()
+time.sleep(.5)
+shot("history-light")
+new_chat()
+tap("What's eating my storage?")
+see("Run this command?", 40)
+time.sleep(.6)
+shot("ask-light")
+tap("Conversations")
+see("Needs an OK")
+time.sleep(.4)
+shot("drawer-light")
+back()
+tap("Allow once")
+see("Downloads is down to 2.5 GB", 30)
+shot("allowed-light")
+
+# Turning the phone must not lose the conversation or what was typed.
+tap("Message Chelus")
+adb("shell", "input", "text", "keep%sme")
+back()
+adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+adb("shell", "settings", "put", "system", "user_rotation", "1")
+time.sleep(2)
+see("keep me")
+shot("sideways")
+adb("shell", "settings", "put", "system", "user_rotation", "0")
+time.sleep(1.5)
+see("keep me")
+
+# Large text, the way someone with poor sight sets it.
+adb("shell", "settings", "put", "system", "font_scale", "1.6")
+time.sleep(2.5)
+see("Downloads is down to 2.5 GB")
+new_chat()
+tap("What's eating my storage?")
+see("Run this command?", 40)
+time.sleep(.6)
+shot("large-text")
+see("Allow once")
+adb("shell", "settings", "put", "system", "font_scale", "1.0")
+time.sleep(1)
+
+memory("at the end")
+log = adb("logcat", "-d", "-v", "brief")
+(out / "logcat.txt").write_text(log)
+crashes = [l for l in log.splitlines() if "FATAL EXCEPTION" in l or f"ANR in {PKG}" in l]
+if crashes:
+    at = log.index(crashes[0])
+    raise SystemExit("the app crashed:\n" + log[at:at + 3000])
+print("walked through", count, "screens with no crash")

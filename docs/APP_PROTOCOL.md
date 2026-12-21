@@ -109,7 +109,7 @@ Chelus stops before a risky step and asks. **Only an `approval.answer` with an i
 - The terminal leads. When its shell changes folder, send `shell.folder {"path":"…"}`; Chelus's next command, file path or search starts there. The answer is `{"folder":"…"}`. A command Chelus runs never moves the person's own shell.
 - To show Chelus's commands in the terminal, draw every step whose `command` is set: the prompt with `folder` and `by`, then `step.output` as it comes, then `step.end`. When an approval let it through, `step.start` has `"approval":{"choice":"once","at":…}` for the "# allowed once, 17:12" line. Commands from scheduled jobs come the same way with `"by":"job"` and `job`.
 - `step.output` is raw text from the program, stdout and stderr together in the order they arrived, so it can hold ANSI colors. It is not masked: it stays on the phone. What goes to the model is masked and shortened.
-- After a restart, `shell.history {"limit":50}` returns `commands:[{step,session,by,job?,command,folder,started,ended,exit_code,status,output,approval?}]`, oldest first, with the last 16 KB of each output. The last 200 commands are kept.
+- After a restart, `shell.history {"limit":50}` returns `commands:[{step,session,by,job?,command,folder,started,ended,exit_code,status,output,approval?}]`, oldest first, with the last 16 KB of each output, secrets masked. The last 200 commands are kept.
 
 ## Jobs
 

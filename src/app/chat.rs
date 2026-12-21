@@ -273,6 +273,8 @@ impl<'a> Narrator<'a> {
         }
         if let Some(mut c) = self.command.take() {
             keep_tail(&mut c.output);
+            // On screen it passes by; what stays in the database has its secrets masked.
+            c.output = crate::compaction::redact(&c.output, true);
             let _ = self.store.db.execute(
                 "UPDATE app_commands SET ended = ?, exit_code = ?, status = ?, output = ? WHERE id = ?",
                 params![now_secs(), code, status, c.output, c.row],

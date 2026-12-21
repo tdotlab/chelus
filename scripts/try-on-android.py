@@ -18,6 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 18099
 ROOT = "/data/local/tmp/chelus-try"
+# Written so that the search doesn't find its own command line.
+RUNNING = "[c]helus-try/chelus app"
 
 
 def adb(*args, check=True):
@@ -101,7 +103,7 @@ def must(ok, what):
 
 
 def memory(label):
-    pid = adb("shell", "pidof", "chelus").split()[0]
+    pid = adb("shell", f"pgrep -f '{RUNNING}'").split()[0]
     text = adb("shell", f"cat /proc/{pid}/status")
     kb = {k: v.split()[0] for k, v in (l.split(":", 1) for l in text.splitlines() if ":" in l) if v.split()}
     print(f"  memory, {label}: {int(kb['VmRSS']) / 1024:.1f} MB, of it Chelus's own {int(kb['RssAnon']) / 1024:.1f} MB")
@@ -130,7 +132,7 @@ echo key > {ROOT}/cfg/deepseek.key""")
     ask = c.event("approval.asked")["approval"]
 
     # The phone ends the app while the question is open.
-    adb("shell", "pkill -9 -x chelus")
+    adb("shell", f"pkill -9 -f '{RUNNING}'")
     c.p.wait(timeout=20)
     c = Chelus()
     st = c.ask("hello", protocol=1)
@@ -151,7 +153,7 @@ echo key > {ROOT}/cfg/deepseek.key""")
     must(got == {"ok": True, "checked": False, "models": []}, f"a real https address answers: {got}")
     c.p.stdin.close()
     must(c.p.wait(timeout=20) == 0, "it ends by itself when the app goes away")
-    must(not adb("shell", "pidof chelus", check=False), "and leaves nothing running")
+    must(not adb("shell", f"pgrep -f '{RUNNING}'", check=False), "and leaves nothing running")
 
 
 def main():

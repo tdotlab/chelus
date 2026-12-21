@@ -47,7 +47,7 @@ fn steps_run_in_the_shared_folder_with_live_output_and_history() {
     let mock = Mock::new(|r, n| match n {
         0 => call(&[
             ("list_dir", json!({ "path": "." })),
-            ("run_shell", json!({ "command": "pwd; echo one; sleep 0.4; echo two >&2; exit 3", "purpose": "Look." })),
+            ("run_shell", json!({ "command": "pwd; echo one; sleep 0.4; echo two >&2; echo key=sk-abcdefghijklmnopqrstuvwxyz0123; exit 3", "purpose": "Look." })),
         ]),
         _ => {
             let out = r.tool_results();
@@ -70,7 +70,7 @@ fn steps_run_in_the_shared_folder_with_live_output_and_history() {
     let ended = c.event("step.end");
     assert_eq!((ended["status"].as_str(), ended["summary"].as_str()), (Some("done"), Some("1 item")));
     let ask = c.event("approval.asked")["approval"].clone();
-    assert_eq!(ask["command"], "pwd; echo one; sleep 0.4; echo two >&2; exit 3");
+    assert!(ask["command"].as_str().unwrap().starts_with("pwd; echo one;"));
     assert_eq!(ask["folder"], folder.as_str());
     assert_eq!(ask["reason"], "Look.");
     assert_eq!(c.ok("approval.answer", json!({ "id": ask["id"], "choice": "once" }))["outcome"], "allowed");
@@ -88,7 +88,8 @@ fn steps_run_in_the_shared_folder_with_live_output_and_history() {
     c.event("turn.done");
     let hist = c.ok("shell.history", json!({}))["commands"].clone();
     assert_eq!(hist.as_array().unwrap().len(), 1);
-    assert_eq!(hist[0]["output"], format!("{folder}\none\ntwo\n"));
+    let kept = hist[0]["output"].as_str().unwrap();
+    assert!(kept.contains(&format!("{folder}\none\n")) && kept.contains("two\n") && !kept.contains("sk-abc"), "{kept}");
     assert_eq!((hist[0]["status"].as_str(), hist[0]["exit_code"].as_i64()), (Some("failed"), Some(3)));
     let items = c.ok("chat.open", json!({ "session": s }))["items"].clone();
     assert_eq!(items[1]["title"], "Look in the current folder");

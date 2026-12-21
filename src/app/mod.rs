@@ -394,8 +394,9 @@ pub fn run() -> i32 {
         }
     }
     close(&app);
-    // Threads that wait for an approval are still there; leaving ends them and keeps their rows.
-    std::process::exit(0);
+    // Threads that wait for an approval are still there. Leaving at once ends them and keeps their
+    // rows; an ordinary exit would first take apart things they still use.
+    unsafe { libc::_exit(0) }
 }
 
 fn skip_line(r: &mut impl BufRead) -> bool {

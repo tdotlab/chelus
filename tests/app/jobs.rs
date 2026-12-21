@@ -155,7 +155,7 @@ fn a_background_command_reports_when_it_ends() {
     let id = c.event("approval.asked")["approval"]["id"].clone();
     c.ok("approval.answer", json!({ "id": id, "choice": "once" }));
     assert_eq!(c.event("step.end")["summary"], "Running in the background");
-    c.event("turn.done");
+    // It may well end before the turn does.
     let done = c.event("background.done");
     assert!(done["text"].as_str().unwrap().contains("slow thing"), "{done}");
 }

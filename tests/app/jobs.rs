@@ -129,7 +129,9 @@ fn a_job_the_phone_died_in_and_one_without_a_connection_say_so() {
     let mut c = phone.hello();
     c.ok("job.run", json!({ "job": id }));
     c.event("job.start");
-    c.listen(200);
+    while mock.seen.lock().unwrap().is_empty() {
+        c.listen(20);
+    }
     c.kill();
     let mut c = phone.hello();
     let done = c.event("job.done");

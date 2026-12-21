@@ -248,7 +248,11 @@ impl Phone {
     }
 
     pub fn command(&self) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_chelus"));
+        // CHELUS_TEST_PROGRAM="qemu-arm target/…/chelus" tries a build for another processor.
+        let other = std::env::var("CHELUS_TEST_PROGRAM").unwrap_or_default();
+        let mut words = other.split_whitespace();
+        let mut c = Command::new(words.next().unwrap_or(env!("CARGO_BIN_EXE_chelus")));
+        c.args(words);
         c.env_clear()
             .env("PATH", std::env::var("PATH").unwrap())
             .env("HOME", self.home())

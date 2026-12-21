@@ -102,9 +102,12 @@ def must(ok, what):
         raise SystemExit(f"FAILED: {what}")
 
 
+def pid():
+    return adb("shell", f"pgrep -f '{RUNNING}'").split()[0]
+
+
 def memory(label):
-    pid = adb("shell", f"pgrep -f '{RUNNING}'").split()[0]
-    text = adb("shell", f"cat /proc/{pid}/status")
+    text = adb("shell", f"cat /proc/{pid()}/status")
     kb = {k: v.split()[0] for k, v in (l.split(":", 1) for l in text.splitlines() if ":" in l) if v.split()}
     print(f"  memory, {label}: {int(kb['VmRSS']) / 1024:.1f} MB, of it Chelus's own {int(kb['RssAnon']) / 1024:.1f} MB")
 
@@ -132,7 +135,7 @@ echo key > {ROOT}/cfg/deepseek.key""")
     ask = c.event("approval.asked")["approval"]
 
     # The phone ends the app while the question is open.
-    adb("shell", f"pkill -9 -f '{RUNNING}'")
+    adb("shell", f"kill -9 {pid()}")
     c.p.wait(timeout=20)
     c = Chelus()
     st = c.ask("hello", protocol=1)
@@ -168,7 +171,7 @@ def main():
         for abi in sorted(os.listdir(lib)):
             program = os.path.join(lib, abi, "libchelus.so")
             size = os.path.getsize(program) / 1024 / 1024
-            print(f"{abi}, {size:.2f} MB")
+            print(f"{abi}, {size:.2f} MB" + ("" if abi == runs[0] else ", run through a translator that adds its own memory"))
             if abi not in runs:
                 print("  skipped: not for this phone")
                 continue

@@ -1714,7 +1714,6 @@ impl Store {
     }
 
     pub fn cron_orphans(&self) -> Vec<CronRun> {
-        let my_pid = std::process::id() as i64;
         let Ok(mut stmt) = self.db.prepare(
             "SELECT id, job_id, slot, kind, status, pid, start_time, claimed, finished, session_id, error, delivery, output
              FROM cron_runs WHERE status = 'running'",
@@ -1725,10 +1724,8 @@ impl Store {
             .map(|it| {
                 it.filter_map(Result::ok)
                     .filter(|r| {
-                        r.pid != Some(my_pid)
-                            && !r.pid.is_some_and(|p| {
-                                p > 0 && pid_alive(p as u32, r.start_time.map(|s| s as u64))
-                            })
+                        // The start time tells this process from a dead one that had its number.
+                        !r.pid.is_some_and(|p| p > 0 && pid_alive(p as u32, r.start_time.map(|s| s as u64)))
                     })
                     .collect()
             })

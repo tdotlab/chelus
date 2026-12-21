@@ -143,9 +143,10 @@ echo key > {ROOT}/cfg/deepseek.key""")
     must(c.ask("approval.answer", id=ask["id"], choice="once")["outcome"] == "allowed", "the yes counts")
     end = c.event("step.end")
     must(c.event("turn.done")["reply"] == "It works here.", "the reply came")
-    if translated and end.get("exit_code") == -11:
-        # Seen on the Android 11 image: a translated program's child dies before the shell begins.
-        print("  NOT TRIED: running a command, because the emulator's translator crashed starting the shell")
+    if translated and (end.get("exit_code") == -11 or "Bad address" in end["summary"]):
+        # Seen on the Android 11 image: a translated program can't start the emulator's own shell.
+        # 64-bit ones crash in between, 32-bit ones get EFAULT.
+        print("  NOT TRIED: running a command, because the emulator's translator can't start the shell")
     else:
         must(end["status"] == "done", f"the command ran: {end}")
         must(adb("shell", f"cat {ROOT}/home/proof") == "ran", "it ran exactly once")

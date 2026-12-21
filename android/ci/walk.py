@@ -136,13 +136,15 @@ tap("Write me something long")
 time.sleep(2)
 shot("streaming")
 memory("while streaming")
-see("Dictate", 60)
+see("you won't need it", 60)
 shot("long")
 
+# A dump waits for the screen to hold still, so find where Stop will be before the text starts.
 new_chat()
+x1, y1, x2, y2 = map(int, re.findall(r"\d+", see("Message Chelus")["bounds"]))
 tap("Write me something long")
-time.sleep(1.5)
-tap("Stop")
+time.sleep(1)
+adb("shell", "input", "tap", str(x2 + (y2 - y1) // 2), str((y1 + y2) // 2))
 see("Stopped.")
 shot("stopped")
 

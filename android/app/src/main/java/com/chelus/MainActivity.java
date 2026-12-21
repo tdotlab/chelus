@@ -144,7 +144,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         words.addView(look.title("Chelus", 20, look.title));
         status = look.text("", 12, look.mute);
         status.setSingleLine();
-        words.addView(status);
+        // Not the default full width: a text view that wide doesn't ask for more room when it changes.
+        words.addView(status, new LinearLayout.LayoutParams(WRAP, WRAP));
         me.addView(words);
         h.addView(me, new LinearLayout.LayoutParams(WRAP, look.px(44)));
         h.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));

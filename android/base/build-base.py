@@ -91,7 +91,8 @@ def fix_dex(dex):
         (at,) = struct.unpack_from("<I", dex, ids + 4 * i)
         while dex[at] & 0x80:
             at += 1
-        s = bytes(dex[at + 1:dex.index(0, at + 1)])
+        s = bytes(dex[at + 1:dex.index(0, at + 1)]).replace(b"\xc0\x80", b"\0")
+        s = s.decode("utf-8", "surrogatepass").encode("utf-16-be", "surrogatepass")  # The order dex uses.
         if s < last:
             sys.exit(f"the dex strings are out of order after the rename: {last!r}, {s!r}")
         last = s

@@ -94,7 +94,9 @@ fn sentence(kind: &str, host: &str) -> String {
 pub fn classify(text: &str) -> Option<&'static str> {
     let t = text.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
-    Some(if has(&["no space left", "disk is full", "os error 28", "enough free space"]) {
+    Some(if has(&["cancelled by the owner", "cancelled with /stop"]) {
+        "stopped"
+    } else if has(&["no space left", "disk is full", "os error 28", "enough free space"]) {
         "phone_full"
     } else if has(&["dpkg was interrupted", "unmet dependencies", "failed to run bash", "failed to run sh"]) {
         "base_damaged"

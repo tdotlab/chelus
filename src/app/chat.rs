@@ -114,6 +114,8 @@ pub struct Narrator<'a> {
     asked: (usize, String, Value),
     allowed: Option<Value>,
     command: Option<Running>,
+    /// The step that is running now. An approval asked inside it leaves its end to it.
+    inside: Option<usize>,
     steps: usize,
 }
 
@@ -130,6 +132,7 @@ impl<'a> Narrator<'a> {
             asked: (0, String::new(), Value::Null),
             allowed: None,
             command: None,
+            inside: None,
             steps: 0,
         }
     }
@@ -189,6 +192,7 @@ impl<'a> Narrator<'a> {
 
     fn step_start(&mut self, step: usize, tool: &str, args: &Value) {
         self.steps += 1;
+        self.inside = Some(step);
         let at = now_secs();
         let id = self.step_id(step);
         let mut v = json!({
@@ -223,7 +227,26 @@ impl<'a> Narrator<'a> {
         self.app.event("step.start", v);
     }
 
+    /// A step that was asked about and never ran.
+    fn step_refused(&self, state: &str) {
+        let (step, tool, args) = &self.asked;
+        if self.inside == Some(*step) {
+            return;
+        }
+        let (status, summary) = match state {
+            "denied" => ("denied", "You said no"),
+            "expired" => ("denied", "Nobody answered in time"),
+            _ => ("stopped", "Stopped"),
+        };
+        self.app.event(
+            "step.end",
+            json!({ "turn": self.turn_id(), "session": self.session, "step": self.step_id(*step), "tool": tool,
+                "title": view::title(tool, args), "status": status, "summary": summary }),
+        );
+    }
+
     fn step_end(&mut self, step: usize, tool: &str, out: &str, failed: bool, seconds: f64) {
+        self.inside = None;
         let status = if out.starts_with("denied:") {
             "denied"
         } else if out.starts_with(&format!("error: {}", crate::tools::STOPPED)) {
@@ -234,7 +257,7 @@ impl<'a> Narrator<'a> {
             "done"
         };
         let mut v = json!({
-            "turn": self.turn_id(), "step": self.step_id(step), "status": status,
+            "turn": self.turn_id(), "session": self.session, "step": self.step_id(step), "status": status,
             "summary": view::summary(tool, out), "seconds": (seconds * 100.0).round() / 100.0,
         });
         let code = if tool == "run_shell" { view::exit_code(out) } else { None };
@@ -256,6 +279,9 @@ impl<'a> Narrator<'a> {
             );
         }
         self.app.event("step.end", v);
+        if out.starts_with("started background job") {
+            self.app.jobs.nudge();
+        }
     }
 
     fn notice(&self, kind: &str, text: &str) {
@@ -316,6 +342,7 @@ fn ask(app: &App, n: &RefCell<Narrator<'_>>, cancel: &AtomicBool, before: &RefCe
         // After a restart the answer may already be there, for this very step and nothing else.
         if let Some(r) = before.borrow_mut().take_if(|r| r.step == *step as i64 && r.print == print) {
             if r.state == "denied" {
+                n.step_refused("denied");
                 return Choice::Deny;
             }
             if approvals::spend(n.store, &r.id) {
@@ -351,6 +378,9 @@ fn ask(app: &App, n: &RefCell<Narrator<'_>>, cancel: &AtomicBool, before: &RefCe
     let (state, choice) = app.bell.wait(store, &row.id, &stopped, &|| app.quitting());
     app.asking.fetch_sub(1, Ordering::SeqCst);
     closed_event(app, &row, &state, if state == "allowed" || state == "denied" { choice.as_str() } else { "" });
+    if choice == Choice::Deny {
+        n.borrow().step_refused(&state);
+    }
     choice
 }
 
@@ -543,7 +573,7 @@ pub fn handle(app: &Arc<App>, store: &Store, method: &str, p: Value) -> Act {
         "chat.send" => return send(app, store, &p).unwrap_or_else(|e| Act::Now(Err(e))),
         "approval.answer" => return answer(app, store, &p).unwrap_or_else(|e| Act::Now(Err(e))),
         "chat.list" => list(store, &p),
-        "chat.new" => store.new_session().map(|id| json!({ "session": id })).map_err(db_error),
+        "chat.new" => new(store).map(|id| json!({ "session": id })),
         "chat.open" => open(app, store, &p),
         "chat.rename" => rename(store, &p),
         "chat.delete" => delete(app, store, &p),
@@ -569,6 +599,33 @@ pub fn handle(app: &Arc<App>, store: &Store, method: &str, p: Value) -> Act {
     Act::Now(res)
 }
 
+/// A new conversation. One that the app made and never used is as good as new.
+fn new(store: &Store) -> Result<i64, AppError> {
+    let unused = store
+        .meta("app_unused_session")
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|id| store.session_exists(*id) && store.last_turn(*id).is_ok_and(|t| t == 0));
+    if let Some(id) = unused {
+        return Ok(id);
+    }
+    let id = store.new_session().map_err(db_error)?;
+    let _ = store.set_meta("app_unused_session", &id.to_string());
+    Ok(id)
+}
+
+/// The conversation to show first: the owner's latest, or a new one.
+pub fn first_session(store: &Store) -> Option<i64> {
+    store
+        .db
+        .query_row(
+            "SELECT id FROM sessions WHERE origin = '' AND guest = 0 ORDER BY updated DESC, id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .ok()
+        .or_else(|| new(store).ok())
+}
+
 /// A conversation of the owner's. Guests on Telegram have their own, which stay theirs.
 fn own_session(store: &Store, id: i64) -> Result<crate::store::SessionInfo, AppError> {
     store
@@ -581,22 +638,26 @@ fn list(store: &Store, p: &Value) -> Reply {
     let limit = count(p, "limit", 50, 500);
     let query = maybe(p, "query").unwrap_or("");
     let like = format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-    let mut hits: Vec<i64> = Vec::new();
+    // Where the words were said, best match first; the title alone needs no excerpt.
+    let mut said: std::collections::HashMap<i64, String> = std::collections::HashMap::new();
     if !query.is_empty() && store.fts {
         let words: Vec<String> = query
             .split_whitespace()
             .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
             .collect();
         if let Ok(mut st) = store.db.prepare(
-            "SELECT DISTINCT m.session_id FROM messages_fts f JOIN messages m ON m.id = f.rowid
-             WHERE messages_fts MATCH ? LIMIT 500",
+            "SELECT m.session_id, snippet(messages_fts, 0, '', '', '...', 12)
+             FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+             WHERE messages_fts MATCH ? ORDER BY messages_fts.rank LIMIT 1000",
         ) {
-            if let Ok(rows) = st.query_map([words.join(" ")], |r| r.get(0)) {
-                hits = rows.filter_map(Result::ok).collect();
+            if let Ok(rows) = st.query_map([words.join(" ")], |r| Ok((r.get(0)?, r.get(1)?))) {
+                for (id, text) in rows.filter_map(Result::ok) {
+                    said.entry(id).or_insert(text);
+                }
             }
         }
     }
-    let hits = json!(hits).to_string();
+    let hits = json!(said.keys().collect::<Vec<_>>()).to_string();
     let mut st = store
         .db
         .prepare(
@@ -610,10 +671,15 @@ fn list(store: &Store, p: &Value) -> Reply {
         .map_err(db_error)?;
     let rows = st
         .query_map(params![query, like, hits, limit], |r| {
-            Ok(json!({
-                "id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "updated": r.get::<_, f64>(2)?,
+            let id: i64 = r.get(0)?;
+            let mut v = json!({
+                "id": id, "title": r.get::<_, String>(1)?, "updated": r.get::<_, f64>(2)?,
                 "origin": r.get::<_, String>(3)?, "messages": r.get::<_, i64>(4)?,
-            }))
+            });
+            if let Some(text) = said.get(&id) {
+                v["snippet"] = json!(view::one_line(&text.replace('\n', " ")));
+            }
+            Ok(v)
         })
         .map_err(db_error)?
         .filter_map(Result::ok)
@@ -639,6 +705,17 @@ fn open(app: &App, store: &Store, p: &Value) -> Reply {
         } else {
             "not_run"
         });
+    }
+    let answers: std::collections::HashMap<String, String> = ["used", "denied"]
+        .iter()
+        .flat_map(|st| approvals::in_state(store, st))
+        .filter(|r| r.session == id)
+        .map(|r| (r.step_id(), r.choice))
+        .collect();
+    for i in items.iter_mut().filter(|i| i["kind"] == "step") {
+        if let Some(choice) = i["step"].as_str().and_then(|s| answers.get(s)) {
+            i["approval"] = json!({ "choice": choice });
+        }
     }
     Ok(json!({
         "session": id, "title": info.title, "summarized": store.archived_count(id) > 0,

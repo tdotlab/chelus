@@ -235,6 +235,9 @@ pub fn plan(action: &str, names: &[String], lean: bool) -> Result<Plan, AppError
             }
         }
     };
+    if action == "remove" && rem.is_empty() {
+        return Err(AppError::not_found(format!("{} isn't installed.", names.join(", "))));
+    }
     let mut adds = Vec::new();
     if !ins.is_empty() {
         let wanted: Vec<String> = ins.iter().map(|(n, v)| format!("{n}={v}")).collect();

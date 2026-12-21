@@ -210,7 +210,7 @@ impl App {
             "folder": *lock(&self.folder),
             "shell": shell_path(),
             "model": self.model(),
-            "session": store.latest_session(),
+            "session": chat::first_session(store),
             "running": running,
             "approvals": chat::open_approvals(store),
             "next_job_at": store.cron_next_due(),

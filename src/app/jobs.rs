@@ -18,11 +18,13 @@ use crate::tools::jobs as shell_jobs;
 
 /// The clock may be set, or stand still while the phone sleeps, so look at it at least this often.
 const LOOK_AGAIN_S: f64 = 300.0;
-const BACKGROUND_LOOK_S: f64 = 10.0;
+const BACKGROUND_LOOK_S: f64 = 5.0;
 
 #[derive(Default)]
 struct Bench {
     poked: bool,
+    /// A background command has started, so there is something to look after.
+    nudged: bool,
     asked: VecDeque<String>,
     /// The job that is running now.
     now: Option<String>,
@@ -45,6 +47,11 @@ impl Desk {
 
     pub fn idle(&self) -> bool {
         lock(&self.bench).now.is_none()
+    }
+
+    pub fn nudge(&self) {
+        lock(&self.bench).nudged = true;
+        self.cond.notify_all();
     }
 
     /// Look at the clock and the job list again.
@@ -73,6 +80,7 @@ fn keep_time(app: &Arc<App>) {
             if b.closed {
                 return;
             }
+            b.nudged = false;
             (std::mem::take(&mut b.poked), std::mem::take(&mut b.asked))
         };
         let mut next = None;
@@ -97,7 +105,7 @@ fn keep_time(app: &Arc<App>) {
             app.event("job.next", json!({ "at": next }));
         }
         let b = lock(&desk.bench);
-        if !b.poked && b.asked.is_empty() && !b.closed {
+        if !b.poked && !b.nudged && b.asked.is_empty() && !b.closed {
             let _ = desk.cond.wait_timeout(b, Duration::from_secs_f64(wait));
         }
     }

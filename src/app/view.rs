@@ -34,7 +34,7 @@ pub fn title(tool: &str, args: &Value) -> String {
             let more = arg("command").lines().filter(|l| !l.trim().is_empty()).count() > 1;
             if more && !first.ends_with('…') { format!("{first} …") } else { first }
         }
-        "list_dir" => format!("Look in {}", or(name("path"), "the current folder")),
+        "list_dir" => format!("Look in {}", match name("path").as_str() { "" | "." => "the current folder", n => n }),
         "read_file" => format!("Read {}", name("path")),
         "write_file" => format!("Write {}", name("path")),
         "edit_file" => format!("Edit {}", name("path")),
@@ -76,6 +76,9 @@ pub fn summary(tool: &str, out: &str) -> String {
             return "Stopped".to_string();
         }
         return one_line(e);
+    }
+    if out.starts_with("denied: the owner did not approve") {
+        return "You said no".to_string();
     }
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     match tool {

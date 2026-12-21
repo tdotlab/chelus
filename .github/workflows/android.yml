@@ -97,16 +97,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [chat, terminal]
-        name: [small-android-11, big-android-15]
         include:
-          - {name: small-android-11, api: 30, target: default, size: 720x1520, density: 280, ram: 2048M}
-          - {name: big-android-15, api: 35, target: google_apis, size: 1170x2532, density: 480, ram: 4096M}
+          - {part: chat, name: small Android 11, chip: x64, api: 30, target: default, size: 720x1520, density: 280, ram: 2048M}
+          - {part: terminal, name: small Android 11, chip: x64, api: 30, target: default, size: 720x1520, density: 280, ram: 2048M}
+          - {part: chat, name: big Android 15, chip: x64, api: 35, target: google_apis, size: 1170x2532, density: 480, ram: 4096M}
+          - {part: terminal, name: big Android 15, chip: x64, api: 35, target: google_apis, size: 1170x2532, density: 480, ram: 4096M}
+          # Google's Android 11 image can run programs made for real phones' processors.
+          - {part: terminal, name: phone build 64-bit, chip: arm64, api: 30, target: google_apis, size: 1080x2340, density: 420, ram: 4096M}
+          - {part: terminal, name: phone build 32-bit, chip: arm32, api: 30, target: google_apis, size: 720x1520, density: 280, ram: 4096M}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: chelus-test-*-x64.apk
+          pattern: chelus-test-*-${{ matrix.chip }}.apk
           path: apk
           merge-multiple: true
       - name: Let the emulator use the processor directly
@@ -131,7 +134,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: pictures-${{ matrix.name }}-${{ matrix.part }}
+          name: pictures, ${{ matrix.part }} on ${{ matrix.name }}
           path: pictures
       - name: Pictures in the log
         if: always()

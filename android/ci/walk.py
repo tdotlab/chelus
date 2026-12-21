@@ -153,6 +153,15 @@ def memory(when):
     print(f"memory {when}: {int(m.group(1)) / 1024:.1f} MB PSS")
 
 
+def log():
+    """Whatever Android said about the app dying."""
+    text = adb("logcat", "-d", "-v", "brief", check=False)
+    (out / "logcat.txt").write_text(text)
+    lines = [l for l in text.splitlines() if re.search(r"AndroidRuntime|DEBUG|libc +\(|linker|Chelus|native.?bridge|"
+                                                       r"ndk_translation|signal \d+|avc: +denied.*chelus|" + PKG, l)]
+    return "\n".join(l[:300] for l in lines[-120:])
+
+
 def chat():
     tap("What's eating my storage?")
     shot("working")
@@ -373,10 +382,14 @@ see("This isn't Chelus yet")
 shot("empty")
 memory("at rest")
 
-if part != "terminal":
-    chat()
-if part != "chat":
-    terminal()
+try:
+    if part != "terminal":
+        chat()
+    if part != "chat":
+        terminal()
+except BaseException:
+    print("--- the log\n" + log() + "\n---")
+    raise
 
 memory("at the end")
 log = adb("logcat", "-d", "-v", "brief")

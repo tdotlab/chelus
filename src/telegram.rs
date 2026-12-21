@@ -1140,6 +1140,7 @@ impl<'a> Bridge<'a> {
                     let ts = Local::now().format("%Y-%m-%d %H:%M:%S");
                     println!("{ts} [cron] {line}");
                 }),
+                watch: None,
             };
             let _ = cron::tick(&mut runner);
             drop(runner);
@@ -1239,6 +1240,7 @@ impl<'a> Bridge<'a> {
                     let ts = Local::now().format("%Y-%m-%d %H:%M:%S");
                     println!("{ts} [cron] {line}");
                 }),
+                watch: None,
             };
             for r in cron::recover(&mut runner) {
                 println!("Recovered interrupted cron run {} of job {}", r.id, r.job_id);

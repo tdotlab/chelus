@@ -2487,3 +2487,75 @@ pub fn owner_command(s: &Settings, cmd: &str, arg: &str) -> String {
     lines.push("Use /note NAME to read one, or /notes check for the full check.".to_string());
     lines.join("\n")
 }
+
+// ---- The owner's own reading and editing (Android app) ----
+
+/// Newest first, or best match first: name, time in seconds, and for a search a snippet.
+pub fn owner_list(s: &Settings, query: &str, limit: usize) -> Result<(i64, Vec<(String, f64, Option<String>)>), NoteError> {
+    let _lock = FileLock::acquire(&lock_path(s)).map_err(|e| NoteError(e.to_string()))?;
+    let idx = Index::open(s)?;
+    let total = idx.conn.query_row("SELECT COUNT(*) FROM notes", [], |r| r.get(0)).unwrap_or(0);
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
+        .collect();
+    let sql = if words.is_empty() {
+        "SELECT path, mtime_ns, NULL FROM notes WHERE ?1 = '' ORDER BY mtime_ns DESC LIMIT ?2".to_string()
+    } else {
+        format!(
+            "SELECT n.path, n.mtime_ns, snippet(notes_fts, 2, '', '', '...', {SNIPPET_TOKENS})
+             FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+             WHERE notes_fts MATCH ?1 ORDER BY bm25(notes_fts, 10.0, 6.0, 1.0) LIMIT ?2"
+        )
+    };
+    let fail = |e: rusqlite::Error| NoteError(format!("notes search failed: {e}"));
+    let mut stmt = idx.conn.prepare(&sql).map_err(fail)?;
+    let rows = stmt
+        .query_map(params![words.join(" "), limit as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?))
+        })
+        .map_err(fail)?
+        .filter_map(Result::ok)
+        .map(|(p, m, sn)| (rel_stem(&p), m as f64 / 1e9, sn))
+        .collect();
+    Ok((total, rows))
+}
+
+/// A whole note as it is on disk: name, text and revision.
+pub fn owner_read(s: &Settings, name: &str) -> Result<(String, String, String), NoteError> {
+    let _lock = FileLock::acquire(&lock_path(s)).map_err(|e| NoteError(e.to_string()))?;
+    let idx = Index::open(s)?;
+    let rel = locate(&idx, name)?;
+    let (text, rev, _, _) = read_note_disk(&idx.root, &rel)?;
+    Ok((rel_stem(&rel), text, rev))
+}
+
+/// Saves the owner's own text. With `rev` it replaces that revision; `Ok(None)` means the note has
+/// changed since. Without `rev` it creates a new note.
+pub fn owner_save(s: &Settings, name: &str, text: &str, rev: Option<&str>) -> Result<Option<(String, String)>, NoteError> {
+    if text.chars().count() > NOTE_MAX_CHARS {
+        return Err(NoteError(format!("note exceeds {NOTE_MAX_CHARS} characters")));
+    }
+    let _lock = FileLock::acquire(&lock_path(s)).map_err(|e| NoteError(e.to_string()))?;
+    let mut idx = Index::open(s)?;
+    let rel = match rev {
+        None => {
+            let wp = plan_write(&idx, "create", &json!({ "name": name, "content": text }), None)?;
+            write_note_disk(&idx.root, &wp.rel, &wp.after, false, false)?;
+            wp.rel
+        }
+        Some(want) => {
+            let rel = locate(&idx, name)?;
+            let (_, have, bom, crlf) = read_note_disk(&idx.root, &rel)?;
+            if have != want {
+                return Ok(None);
+            }
+            write_note_disk(&idx.root, &rel, &text.replace("\r\n", "\n"), bom, crlf)?;
+            rel
+        }
+    };
+    idx.touched(&[rel.clone()]);
+    let _ = idx.sync();
+    let (_, rev, _, _) = read_note_disk(&idx.root, &rel)?;
+    Ok(Some((rel_stem(&rel), rev)))
+}

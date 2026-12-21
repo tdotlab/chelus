@@ -126,7 +126,12 @@ CREATE INDEX IF NOT EXISTS cron_runs_job ON cron_runs(job_id, id);
 const MIGRATIONS: &[(&str, &[(&str, &str)])] = &[
     (
         "messages",
-        &[("active", "INTEGER NOT NULL DEFAULT 1"), ("ts", "REAL")],
+        &[
+            ("active", "INTEGER NOT NULL DEFAULT 1"),
+            ("ts", "REAL"),
+            // 1 for a row that history summarizing copied from an earlier one.
+            ("copied", "INTEGER NOT NULL DEFAULT 0"),
+        ],
     ),
     (
         "sessions",
@@ -563,7 +568,7 @@ impl Store {
             [session_id],
         )?;
         let mut ins = tx.prepare(
-            "INSERT INTO messages (session_id, turn, body, ts) VALUES (?, ?, ?, ?)",
+            "INSERT INTO messages (session_id, turn, body, ts, copied) VALUES (?, ?, ?, ?, 1)",
         )?;
         let now = now_secs();
         for m in rows {
@@ -572,6 +577,57 @@ impl Store {
         }
         drop(ins);
         tx.commit()
+    }
+
+    /// A conversation as it was lived: every message once, with its turn and time, also after the
+    /// history was summarized for the model.
+    pub fn transcript(&self, session_id: i64) -> Vec<(i64, Value, Option<f64>)> {
+        let copies = |cond: &str| -> i64 {
+            self.db
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM messages WHERE session_id = ? AND {cond}"),
+                    [session_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0)
+        };
+        // Histories summarized before `copied` existed can only be shown as the model sees them.
+        let keep = if copies("active = 0") > 0 && copies("copied = 1") == 0 {
+            "active = 1"
+        } else {
+            "copied = 0"
+        };
+        let Ok(mut stmt) = self.db.prepare(&format!(
+            "SELECT turn, body, ts FROM messages WHERE session_id = ? AND {keep} ORDER BY id"
+        )) else {
+            return Vec::new();
+        };
+        stmt.query_map([session_id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<f64>>(2)?))
+        })
+        .map(|it| {
+            it.filter_map(Result::ok)
+                .filter_map(|(t, b, ts)| Some((t, serde_json::from_str(&b).ok()?, ts)))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Deletes a conversation for good, its search index rows included.
+    pub fn delete_session(&self, session_id: i64) -> rusqlite::Result<bool> {
+        let tx = self.db.unchecked_transaction()?;
+        if self.fts {
+            tx.execute(
+                "DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE session_id = ?)",
+                [session_id],
+            )?;
+        }
+        for table in ["messages", "usage", "skill_grants", "tool_grants"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?"), [session_id])?;
+        }
+        let n = tx.execute("DELETE FROM sessions WHERE id = ?", [session_id])?;
+        tx.commit()?;
+        Ok(n == 1)
     }
 
     pub fn archived_count(&self, session_id: i64) -> i64 {

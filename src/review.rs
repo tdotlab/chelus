@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{json, Value};
 
@@ -10,6 +11,7 @@ use crate::memory;
 use crate::provider::ProviderClient;
 use crate::skills::tools::PENDING_CAP;
 use crate::store::{recent_window, Store};
+use crate::stream::Live;
 use crate::tools::{self, ToolCtx};
 
 pub const MAX_STEPS: usize = 16;
@@ -70,6 +72,22 @@ pub fn run(
     guest: bool,
     want_skills: bool,
     want_memory: bool,
+) -> ReviewResult {
+    run_until(s, api_key, store, client, session_id, guest, want_skills, want_memory, None)
+}
+
+/// Like `run`, but gives up at once when `cancel` is set, so a new message never waits for a review.
+#[allow(clippy::too_many_arguments)]
+pub fn run_until(
+    s: &Settings,
+    api_key: &str,
+    store: &Store,
+    client: &ProviderClient,
+    session_id: i64,
+    guest: bool,
+    want_skills: bool,
+    want_memory: bool,
+    cancel: Option<&AtomicBool>,
 ) -> ReviewResult {
     let mut res = ReviewResult::default();
     // Audit fix: skip on guest or local profile.
@@ -161,6 +179,9 @@ pub fn run(
     let mut edit_misses = HashMap::new();
 
     for _ in 0..MAX_STEPS {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         if store.renew_lease(session_id, &holder, crate::store::LEASE_TTL_S).is_err() {
             break;
         }
@@ -171,7 +192,15 @@ pub fn run(
         msgs.push(json!({ "role": "system", "content": sys }));
         msgs.extend(win.iter().cloned());
 
-        let msg = match client.chat(s, api_key, &msgs, &schemas, None, &mut |_, _, _, _| {}) {
+        let mut quiet = |_: usize, _: usize, _: f64, _: &str| {};
+        let answer = match cancel {
+            None => client.chat(s, api_key, &msgs, &schemas, None, &mut quiet),
+            Some(cancel) => {
+                let mut live = Live { cancel, on_delta: &mut |_| {}, on_wait: &mut |_, _, _, _| {} };
+                client.chat_with(s, api_key, &msgs, &schemas, None, &mut quiet, Some(&mut live))
+            }
+        };
+        let msg = match answer {
             Ok(m) => m,
             Err(_) => break,
         };

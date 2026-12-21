@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use crate::config::Settings;
 use crate::fs_util::{atomic_write_bytes, FileLock};
-use crate::provider::ProviderError;
+use crate::provider::{ErrorKind, ProviderError};
 use crate::store::now_secs;
 
 pub const CODEX_ISSUER: &str = "https://auth.openai.com";
@@ -343,6 +343,41 @@ pub fn request_device_code(
     })
 }
 
+/// Asks once whether the owner has approved the code yet. The error says whether it was only the
+/// network.
+pub fn poll_device_once(
+    agent: &ureq::Agent,
+    issuer: &str,
+    dc: &DeviceCode,
+) -> Result<Option<(String, String)>, (bool, String)> {
+    let url = format!("{}/api/accounts/deviceauth/token", issuer.trim_end_matches('/'));
+    let body = json!({ "device_auth_id": dc.device_auth_id, "user_code": dc.user_code }).to_string();
+    match agent
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .set("Accept", "application/json")
+        .send_string(&body)
+    {
+        Ok(resp) => {
+            let raw = read_capped(resp).map_err(|e| (true, e))?;
+            let val: Value = serde_json::from_slice(&raw)
+                .map_err(|e| (false, format!("invalid device poll response: {e}")))?;
+            let code = non_empty(val.get("authorization_code"))
+                .ok_or_else(|| (false, "device poll response missing authorization_code".to_string()))?;
+            let verifier = non_empty(val.get("code_verifier"))
+                .ok_or_else(|| (false, "device poll response missing code_verifier".to_string()))?;
+            Ok(Some((code, verifier)))
+        }
+        Err(ureq::Error::Status(403 | 404, _)) => Ok(None),
+        Err(ureq::Error::Status(code, _)) => {
+            Err((code >= 500, format!("device-code auth failed with HTTP {code}")))
+        }
+        Err(ureq::Error::Transport(t)) => {
+            Err((true, format!("network error during device-code polling: {t}")))
+        }
+    }
+}
+
 pub fn poll_device_code(
     agent: &ureq::Agent,
     issuer: &str,
@@ -617,12 +652,14 @@ fn decode_refresh_error(code: u16, resp: ureq::Response) -> ProviderError {
             "ChatGPT token endpoint rate limited (HTTP 429); credentials are still valid",
             false,
             None,
-        );
+        )
+        .of(ErrorKind::RateLimited);
     }
     if err_code == "refresh_token_reused" {
         return ProviderError::permanent(
             "ChatGPT refresh token was already consumed by another client. Run `chelus login` to sign in again.",
-        );
+        )
+        .of(ErrorKind::SignedOut);
     }
     if matches!(code, 401 | 403)
         || matches!(
@@ -630,7 +667,8 @@ fn decode_refresh_error(code: u16, resp: ureq::Response) -> ProviderError {
             "invalid_grant" | "invalid_token" | "invalid_request"
         )
     {
-        return ProviderError::permanent(format!("{msg}. Run `chelus login` to sign in again."));
+        return ProviderError::permanent(format!("{msg}. Run `chelus login` to sign in again."))
+            .of(ErrorKind::SignedOut);
     }
     if code >= 500 || code == 408 {
         return ProviderError::retryable(msg, true, None);
@@ -647,7 +685,8 @@ pub fn refresh_tokens(
     if refresh_token.trim().is_empty() {
         return Err(ProviderError::permanent(
             "ChatGPT refresh token is missing. Run `chelus login`.",
-        ));
+        )
+        .of(ErrorKind::SignedOut));
     }
     let url = format!("{}/oauth/token", issuer.trim_end_matches('/'));
     let form = [
@@ -663,6 +702,7 @@ pub fn refresh_tokens(
             ureq::Error::Status(code, r) => decode_refresh_error(code, r),
             ureq::Error::Transport(t) => {
                 ProviderError::retryable(format!("could not reach {url}: {t}"), true, None)
+                    .of(ErrorKind::Offline)
             }
         })?;
     let raw = read_capped(resp)
@@ -707,6 +747,7 @@ pub fn get_valid_access_token(
             ProviderError::permanent(
                 "not signed in to ChatGPT/Codex. Run `chelus login` (or `chelus login --import`).",
             )
+            .of(ErrorKind::SignedOut)
         })?;
     if stale_token.is_none() && !needs_refresh(&current.access_token) {
         return Ok(current.access_token);
@@ -719,6 +760,7 @@ pub fn get_valid_access_token(
         .map_err(ProviderError::permanent)?
         .ok_or_else(|| {
             ProviderError::permanent("not signed in to ChatGPT/Codex. Run `chelus login`.")
+                .of(ErrorKind::SignedOut)
         })?;
 
     // If another process already rotated the token while we waited for the lock, reuse it.

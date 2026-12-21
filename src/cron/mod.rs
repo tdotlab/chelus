@@ -2,11 +2,14 @@ pub mod scan;
 pub mod tool;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use rand::RngCore;
 use regex::Regex;
 use serde_json::{json, Value};
 
+use crate::agent::AgentEvent;
 use crate::approval::Choice;
 use crate::compaction;
 use crate::config::Settings;
@@ -115,7 +118,7 @@ pub fn script_wakes(stdout: &str) -> (bool, String) {
     (true, stdout.to_string())
 }
 
-fn fence_for(text: &str) -> String {
+pub(crate) fn fence_for(text: &str) -> String {
     let mut max_run = 2usize;
     let mut cur = 0usize;
     for b in text.bytes() {
@@ -619,6 +622,18 @@ pub struct RunResult {
     pub unreachable: bool,
 }
 
+/// What scheduled jobs are doing, for a front end that shows it live.
+pub enum JobEvent<'e> {
+    Started { job: &'e CronJob, run: i64 },
+    Agent { job: &'e CronJob, session: i64, event: AgentEvent<'e> },
+    Finished { job: &'e CronJob, run: i64 },
+}
+
+pub struct JobWatch<'a> {
+    pub cancel: Arc<AtomicBool>,
+    pub on_event: Box<dyn FnMut(JobEvent<'_>) + 'a>,
+}
+
 pub struct Runner<'a> {
     pub s: &'a Settings,
     pub api_key: &'a str,
@@ -626,9 +641,16 @@ pub struct Runner<'a> {
     pub client: &'a ProviderClient,
     pub deliver: Option<Box<dyn FnMut(&str) -> Option<i64> + 'a>>,
     pub log: Box<dyn FnMut(&str) + 'a>,
+    pub watch: Option<JobWatch<'a>>,
 }
 
 impl<'a> Runner<'a> {
+    fn tell(&mut self, ev: JobEvent<'_>) {
+        if let Some(w) = self.watch.as_mut() {
+            (w.on_event)(ev);
+        }
+    }
+
     pub fn execute(&mut self, job: &CronJob) -> RunResult {
         if !job.prompt.is_empty() {
             if let Err(why) = scan::scan(&job.prompt) {
@@ -725,6 +747,10 @@ impl<'a> Runner<'a> {
             Choice::Deny
         };
         let mut on_event = |_kind: &str, _detail: &str| {};
+        let cancel = self.watch.as_ref().map(|w| Arc::clone(&w.cancel));
+        let mut observer = self.watch.as_mut().map(|w| {
+            move |event: AgentEvent<'_>| (w.on_event)(JobEvent::Agent { job, session: sid, event })
+        });
         let mut agent = crate::agent::Agent::new(
             self.s,
             self.api_key,
@@ -734,6 +760,10 @@ impl<'a> Runner<'a> {
             &mut approve_cb,
             &mut on_event,
         );
+        if let Some(o) = observer.as_mut() {
+            agent.observer = Some(o);
+            agent.cancel_flag = cancel;
+        }
         agent.hard_stop = true;
         agent.actor = "cron".to_string();
         for off in OFF_TOOLS {
@@ -791,6 +821,7 @@ pub fn run_now(runner: &mut Runner<'_>, reference: &str) -> Result<RunResult, Cr
         .store
         .cron_start_manual(&job.id)
         .map_err(|e| CronError(e.to_string()))?;
+    runner.tell(JobEvent::Started { job: &job, run: run_id });
     let res = runner.execute(&job);
     let _ = runner.store.cron_finish_run(
         run_id,
@@ -800,6 +831,7 @@ pub fn run_now(runner: &mut Runner<'_>, reference: &str) -> Result<RunResult, Cr
         Some("none"),
         Some(&res.text.chars().take(OUTPUT_CHARS).collect::<String>()),
     );
+    runner.tell(JobEvent::Finished { job: &job, run: run_id });
     // Audit fix: manual run_now does NOT clobber live scheduled retries / failure_streak!
     Ok(res)
 }
@@ -851,6 +883,7 @@ pub fn tick(runner: &mut Runner<'_>) -> usize {
             continue;
         };
         fired += 1;
+        runner.tell(JobEvent::Started { job: &job, run: run_id });
         let res = runner.execute(&job);
         let mut updated = runner.store.cron_job(&job.id).unwrap_or(job.clone());
         let delivery = if res.unreachable && schedule::is_recurring(&job.schedule) && (job.retries as usize) < RETRY_S.len() {
@@ -881,6 +914,7 @@ pub fn tick(runner: &mut Runner<'_>) -> usize {
             Some(&delivery),
             Some(&res.text.chars().take(OUTPUT_CHARS).collect::<String>()),
         );
+        runner.tell(JobEvent::Finished { job: &job, run: run_id });
     }
     runner
         .store

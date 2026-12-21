@@ -10,6 +10,8 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -974,6 +976,14 @@ pub fn handle_write_file(s: &Settings, args: &Value, ctx: &mut ToolCtx<'_>) -> R
     Ok(format!("wrote {} bytes to {}{hint}", content.len(), p.display()))
 }
 
+/// Lets a caller see output as it comes and stop the command.
+pub struct Watch<'a> {
+    pub cancel: &'a AtomicBool,
+    pub on_output: &'a mut dyn FnMut(&[u8]),
+}
+
+pub const STOPPED: &str = "stopped by the owner";
+
 pub fn run_bounded(
     program: &str,
     cmd_args: &[&str],
@@ -981,6 +991,18 @@ pub fn run_bounded(
     env_override: Option<&[(String, String)]>,
     timeout_s: f64,
     max_bytes: usize,
+) -> Result<(i32, Vec<u8>, Vec<u8>, bool), ToolError> {
+    run_watched(program, cmd_args, cwd, env_override, timeout_s, max_bytes, None)
+}
+
+pub fn run_watched(
+    program: &str,
+    cmd_args: &[&str],
+    cwd: &Path,
+    env_override: Option<&[(String, String)]>,
+    timeout_s: f64,
+    max_bytes: usize,
+    mut watch: Option<&mut Watch<'_>>,
 ) -> Result<(i32, Vec<u8>, Vec<u8>, bool), ToolError> {
     let mut cmd = Command::new(program);
     cmd.args(cmd_args)
@@ -1016,8 +1038,15 @@ pub fn run_bounded(
     let mut tmp = [0u8; 8192];
     let mut overflow = false;
     let deadline = Instant::now() + Duration::from_secs_f64(timeout_s.max(0.05));
+    let cancel = watch.as_ref().map(|w| w.cancel);
+    let is_stopped = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
 
     loop {
+        if is_stopped() {
+            kill_pg(pgid);
+            let _ = child.wait();
+            return Err(ToolError(STOPPED.to_string()));
+        }
         if stdout.is_none() && stderr.is_none() {
             break;
         }
@@ -1043,9 +1072,17 @@ pub fn run_bounded(
         unsafe {
             libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait_ms);
         }
-        if drain_bounded(&mut stdout, &mut out_buf, &mut err_buf, &mut tmp, max_bytes)
-            || drain_bounded(&mut stderr, &mut err_buf, &mut out_buf, &mut tmp, max_bytes)
-        {
+        let (seen_out, seen_err) = (out_buf.len(), err_buf.len());
+        let full = drain_bounded(&mut stdout, &mut out_buf, &err_buf, &mut tmp, max_bytes)
+            || drain_bounded(&mut stderr, &mut err_buf, &out_buf, &mut tmp, max_bytes);
+        if let Some(w) = watch.as_deref_mut() {
+            for fresh in [&out_buf[seen_out..], &err_buf[seen_err..]] {
+                if !fresh.is_empty() {
+                    (w.on_output)(fresh);
+                }
+            }
+        }
+        if full {
             overflow = true;
             kill_pg(pgid);
             break;
@@ -1059,6 +1096,11 @@ pub fn run_bounded(
                 break st.code().unwrap_or_else(|| -st.signal().unwrap_or(1));
             }
             Ok(None) => {
+                if is_stopped() {
+                    kill_pg(pgid);
+                    let _ = child.wait();
+                    return Err(ToolError(STOPPED.to_string()));
+                }
                 if Instant::now() >= deadline {
                     kill_pg(pgid);
                     let _ = child.wait();
@@ -1137,7 +1179,16 @@ fn kill_pg(pgid: i32) {
 }
 
 pub fn handle_run_shell(s: &Settings, args: &Value, ctx: &mut ToolCtx<'_>) -> Result<String, ToolError> {
-    if ctx.guest {
+    run_shell(s, args, ctx.guest, None)
+}
+
+pub fn run_shell(
+    s: &Settings,
+    args: &Value,
+    guest: bool,
+    watch: Option<&mut Watch<'_>>,
+) -> Result<String, ToolError> {
+    if guest {
         return Err(ToolError("denied: risky tools are for the owner only".to_string()));
     }
     let command = args
@@ -1156,13 +1207,14 @@ pub fn handle_run_shell(s: &Settings, args: &Value, ctx: &mut ToolCtx<'_>) -> Re
         return jobs::start(s, command, purpose).map_err(|e| ToolError(e.0));
     }
     let shell = jobs::pick_shell();
-    let (code, out_b, err_b, overflow) = run_bounded(
+    let (code, out_b, err_b, overflow) = run_watched(
         shell,
         &["-c", command],
         Path::new(&s.workdir),
         None,
         timeout,
         SHELL_MAX_BYTES,
+        watch,
     )
     .map_err(|e| {
         if e.0.contains("timed out") {
@@ -1218,7 +1270,13 @@ pub fn handle_shell_jobs(s: &Settings, args: &Value, ctx: &mut ToolCtx<'_>) -> R
     }
 }
 
+/// The battery as the Android app last reported it. Empty outside the app.
+pub static APP_BATTERY: Mutex<Option<Value>> = Mutex::new(None);
+
 pub fn handle_battery_status(s: &Settings) -> Result<String, ToolError> {
+    if let Some(v) = APP_BATTERY.lock().ok().and_then(|g| g.clone()) {
+        return Ok(v.to_string());
+    }
     let (code, out_b, err_b, overflow) = run_bounded(
         "termux-battery-status",
         &[],

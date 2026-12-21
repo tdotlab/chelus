@@ -216,7 +216,7 @@ pub fn write_config_updates(
     Ok(())
 }
 
-fn save_key_file(s: &Settings, filename: &str, key: &str) -> Result<(), ConfigError> {
+pub(crate) fn save_key_file(s: &Settings, filename: &str, key: &str) -> Result<(), ConfigError> {
     let path = s.config_dir.join(filename);
     atomic_write_str(&path, &format!("{key}\n"), 0o600, false)
         .map_err(|e| ConfigError(format!("failed to save {}: {e}", path.display())))?;
@@ -274,7 +274,7 @@ fn pick_effort_from_list(
     }
 }
 
-fn default_codex_efforts() -> Vec<(String, String)> {
+pub(crate) fn default_codex_efforts() -> Vec<(String, String)> {
     vec![
         ("low".to_string(), "Fast responses with lighter reasoning".to_string()),
         ("medium".to_string(), "Balanced speed and depth for everyday tasks".to_string()),

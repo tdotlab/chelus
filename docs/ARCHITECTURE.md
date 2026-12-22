@@ -2,7 +2,7 @@
 
 Chelus is designed around one core constraint: **be a genuinely capable, persistent AI agent with almost no presence on the machine.**
 
-It achieves an ~8–9 MB idle RSS footprint as a single stripped native Rust binary by avoiding heavy async runtimes, external databases, scripting interpreters, and framework bloat.
+It idles at about 5 MB of resident memory as a single stripped native Rust binary by avoiding heavy async runtimes, external databases, scripting interpreters, and framework bloat.
 
 ## 1. Design philosophy & footprint budget
 

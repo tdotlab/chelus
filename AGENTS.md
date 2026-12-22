@@ -1,6 +1,6 @@
 # Chelus: agent instructions
 
-Chelus is a tiny, persistent, single-binary Rust AI agent built for constrained and low-resource hardware (~8–9 MB RAM). Setup and usage: [README.md](README.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Capabilities: [docs/CAPABILITIES.md](docs/CAPABILITIES.md). Verified state and gaps: [docs/STATUS.md](docs/STATUS.md). Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md). Hermes attribution: [NOTICE](NOTICE).
+Chelus is a tiny, persistent, single-binary Rust AI agent for constrained and discarded hardware: phones, e-readers, small boards (~5 MB RAM). Public wording: "one agent, every forgotten device"; never claim a device works that has not run it (table in README.md). Setup and usage: [README.md](README.md). Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Capabilities: [docs/CAPABILITIES.md](docs/CAPABILITIES.md). Verified state and gaps: [docs/STATUS.md](docs/STATUS.md). Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md). Hermes attribution: [NOTICE](NOTICE).
 
 The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`legacy/`](legacy/README.md). It is **not** maintained in feature-parity lockstep with the Rust flagship.
 

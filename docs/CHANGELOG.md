@@ -2,19 +2,20 @@
 
 ## Unreleased
 
+- **New public face:** README and site reframed from a phone agent to one small agent for any device, with a per-device record of what is proven (Termux, a jailbroken Kindle, the Android app). The site now documents the Rust flagship; it still described the Python edition.
 - **Android app:** the app now runs Chelus itself in place of the stand-in: it ships the program and a trimmed Termux in the APK, signs in to ChatGPT or takes an API key, and stays awake while Chelus works. `chelus app` seeds the starter skills like the other entry points do.
 - **Starter skills auto-seeding (Rust):** First-run setup and the first full-profile run of `chat`, `ask`, `telegram`, or agent `cron run` now install the 4 built-in starter skills once automatically (tracked by `<data_dir>/.starters_seeded`), without overwriting existing edits or resurrecting deleted skills.
-- **Repository reorganization:** Promoted the Rust implementation to the flagship **Chelus** at the repository root (`src/`, `Cargo.toml`, `tests/*.rs`, `install.sh` now defaults to `main`). Moved the finished, dependency-free Python 3.11+ edition into [`legacy/`](legacy/README.md) as **Chelus Legacy** (frozen, not maintained in feature-parity lockstep).
+- **Repository reorganization:** Promoted the Rust implementation to the flagship **Chelus** at the repository root (`src/`, `Cargo.toml`, `tests/*.rs`, `install.sh` now defaults to `main`). Moved the finished, dependency-free Python 3.11+ edition into [`legacy/`](../legacy/README.md) as **Chelus Legacy** (frozen, not maintained in feature-parity lockstep).
 - **Setup & CLI overhaul (Rust & Legacy):** Added `chelus setup [provider|telegram|web|features|skills|env]`, `chelus status`/`doctor`, `chelus login [--status|--import|--logout]`, `chelus reasoning`, `chelus config`, `chelus env`, `chelus jobs`, `chelus persona`, `chelus skills install-starters`, `chelus telegram [run|setup|guests]` with interactive TTY auto-setup, and extra chat `/` commands. Rust compiles all 4 starter skills straight into the binary.
 - **ChatGPT/Codex OAuth sign-in (Rust & Legacy):** Native device-code OAuth login, token refresh, live model picker, and model-aware reasoning controls.
 - **iSH compatibility (Legacy):** Added global `time.sleep` `SIGSYS` workaround (`legacy/chelus/_ish.py`) and Python 3.11 `RecursionError` fix in `legacy/chelus/stats.py`.
-- **Documentation suite:** Added [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/CAPABILITIES.md](docs/CAPABILITIES.md), [docs/ROADMAP.md](docs/ROADMAP.md), and [legacy/README.md](legacy/README.md); updated [README.md](README.md), [docs/STATUS.md](docs/STATUS.md), and [AGENTS.md](AGENTS.md).
-- **Local profile (experimental):** `profile = "local"` runs Chelus against a small model on the phone through `llama-server`: five tools with short schemas, a short prompt (`persona-local.md`), llama-server's thinking switch and a temperature, no key, and no skills, memory, notes, web, scheduling or background reviews. `/learn` says it needs the full profile. See [docs/LOCAL.md](docs/LOCAL.md).
+- **Documentation suite:** Added [docs/ARCHITECTURE.md](ARCHITECTURE.md), [docs/CAPABILITIES.md](CAPABILITIES.md), [docs/ROADMAP.md](ROADMAP.md), and [legacy/README.md](../legacy/README.md); updated [README.md](../README.md), [docs/STATUS.md](STATUS.md), and [AGENTS.md](../AGENTS.md).
+- **Local profile (experimental):** `profile = "local"` runs Chelus against a small model on the phone through `llama-server`: five tools with short schemas, a short prompt (`persona-local.md`), llama-server's thinking switch and a temperature, no key, and no skills, memory, notes, web, scheduling or background reviews. `/learn` says it needs the full profile. See [docs/LOCAL.md](LOCAL.md).
 - **Bench:** `local-*` scenarios (three held out from tuning), the `local-phone` profile and an `args_regex` check.
 
 ## 0.9.0 (2026-11-01): 1.0 release candidate
 
-What 1.0 still needs is in [docs/STATUS.md](docs/STATUS.md#10-checklist).
+What 1.0 still needs is in [docs/STATUS.md](STATUS.md#10-checklist).
 
 - **Scheduling:** scheduled prompts and scripts (`chelus cron`, `/cron`, and the model's `cron` tool), delivered to Telegram, with catch-up after missed runs and script jobs that skip the model.
 - **Tools:** `web_fetch` and `web_search`; shell commands up to 120 seconds, or in the background for up to 30 minutes with a finish notice; `search_files`; `edit_file` with the diff on the approval card; long output saved for `read_file` to page.
@@ -24,7 +25,7 @@ What 1.0 still needs is in [docs/STATUS.md](docs/STATUS.md#10-checklist).
 - **Running unattended:** `scripts/termux-boot-chelus.sh` restarts the Telegram bridge after a reboot through Termux:Boot.
 - **Telegram:** the bridge registers its commands, so `/` and the Menu button list them.
 - **Test bench:** `bench/` runs scored conversations against other models in Docker on a PC.
-- **Site:** guides at https://clankclub.github.io/chelus/, built from `website/`.
+- **Site:** guides at https://tdotlab.github.io/chelus/, built from `website/`.
 
 ## 0.1.0
 

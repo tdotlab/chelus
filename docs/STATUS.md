@@ -1,16 +1,24 @@
 # Project status
 
-Updated **2026-12-20**. This is the current-state source of truth—not a release announcement.
+Updated **2026-12-22**. This is the current-state source of truth—not a release announcement.
 
 As of 2026-12-20, `main` has been reorganized so the **Rust rewrite is flagship Chelus** at the repository root, and the finished stdlib-only Python 3.11+ edition is frozen under [`legacy/`](../legacy/README.md) as **Chelus Legacy** (not kept in feature-parity lockstep).
 
 Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITECTURE.md); built-in tools in [CAPABILITIES.md](CAPABILITIES.md); future work in [ROADMAP.md](ROADMAP.md).
 
+## Devices (Rust flagship)
+
+| Device | Seen working | Not yet |
+|---|---|---|
+| Galaxy S25, Termux | Owner runs 0.9.0 on it | Logged soak test |
+| Kindle Basic 10th gen (jailbroken), ARMv7 static musl | 2026-12-22: ChatGPT device-code sign-in and a real `gpt-6-luna` answer on the device, with `HOME` moved off RAM-backed `/tmp` | Reboot persistence, tools, Telegram, long runs |
+| Android app | See below | A physical phone with the real back end |
+
 ## Edition summary
 
 | Edition | Location | Role | Current footprint / verification |
 | --- | --- | --- | --- |
-| **Chelus** (Rust) | Repository root (`src/`) | Flagship, active development | ~8–9 MB RAM reported in testing; 75/75 `cargo test` unit + integration tests (0 warnings) and real-PTY CLI smoke verified on Debian 12 Linux |
+| **Chelus** (Rust) | Repository root (`src/`) | Flagship, active development | About 5 MB RAM at rest (2026-12-22: 5.1 MiB idle chat, x86_64 static musl); `cargo test`; runs on the devices above |
 | **Chelus Legacy** (Python 3.11+) | [`legacy/`](../legacy/README.md) | Frozen zero-compile fallback | Stdlib-only; verified on Galaxy A10e (32-bit Termux), Debian 12 Linux (666-test suite), and iPad iSH Alpine (`ask`, `chat`, sleep/wait fixes) |
 
 ## 1.0 checklist (flagship Rust)
@@ -19,7 +27,7 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
 - [x] Unified CLI & setup overhaul: `chelus setup [section]`, `status`/`doctor`, `login [--status|--import|--logout]`, `reasoning`, `config`, `env`, `jobs`, `persona`, `telegram [run|setup|guests]` with TTY auto-setup, and embedded starter skills.
 - [x] Promoted to `main` root with `legacy/` preserved alongside comprehensive docs (`ARCHITECTURE.md`, `CAPABILITIES.md`, `ROADMAP.md`).
 - [ ] Prebuilt cross-platform release matrix in GitHub Actions (Linux, Android/Termux `aarch64` & `armv7`, macOS, Windows — see [ROADMAP.md](ROADMAP.md)).
-- [ ] ARM64 Android/Termux live binary verification.
+- [x] ARM64 Android/Termux live binary verification (owner's Galaxy S25).
 - [ ] Telegram flows tapped through live by the owner: approval card buttons, `/pending` card (skill, memory, or note change), `edit_file` diff card, command menu.
 - [ ] Multi-day unattended Telegram bridge + recurring daily cron soak test with logged runs.
 - [ ] Reproducible QEMU/container RSS and binary-size benchmark suite.
@@ -28,10 +36,10 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
 ## Chelus (Rust flagship) verification
 
 - **Debian 12 Linux (container, mocked HTTP + real PTY):**
-  - Compiled cleanly with **zero warnings** (`cargo test` → **30/30** passed: 5 `manage::tests` unit tests + 25 integration tests across `agent_cron_compat_tests`, `codex_tests`, `core_tests`, `tools_notes_tests`).
+  - At the 2026-12-20 reorganization it compiled with **zero warnings** (`cargo test` → **30/30** passed: 5 `manage::tests` unit tests + 25 integration tests across `agent_cron_compat_tests`, `codex_tests`, `core_tests`, `tools_notes_tests`).
   - End-to-end binary smoke and real-PTY `chelus telegram setup` interactive flow passed without errors.
   - Bare `chelus notes`, `chelus cron run` for `--no-agent` jobs (no API key required), custom URL validation, and `login --status`/`--logout` verified.
-- **Not yet verified on device (Rust):** live Telegram interactive cards, Termux `aarch64` and `armv7` release binaries, multi-day unattended bridge/cron operation, and native Windows builds (Unix-only calls currently remain).
+- **Not yet verified on device (Rust):** live Telegram interactive cards, a Termux `armv7` build, multi-day unattended bridge/cron operation, and native Windows builds (Unix-only calls currently remain).
 
 ## Android app (`android/`)
 

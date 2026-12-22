@@ -12,7 +12,7 @@ It sits beside memory, not in place of it:
 - Notes are searched, never loaded whole: people, projects, places, reference material, decisions, anything too long or too specific for the 2 KB stores. A memory entry can point at a note ("Sister Juniper, birthday March 3; more in [[Juniper]]").
 - Skills stay how-to knowledge. Session history stays the record of what was said.
 
-It is built in (`chelus/notes.py`), stdlib only, about 1,100 lines plus tests, and can be switched off (`notes = false`).
+It is built in (`src/notes.rs`; this design was first built in `legacy/chelus/notes.py`), and can be switched off (`notes = false`).
 
 ## Provenance
 

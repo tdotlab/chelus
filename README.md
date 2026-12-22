@@ -15,7 +15,7 @@ This repository contains:
 
 The project adapts ideas from [Hermes Agent](https://github.com/NousResearch/hermes-agent) for hardware that cannot carry large runtimes. Chelus is independent of Nous Research. See [NOTICE](NOTICE) for attribution.
 
-**Documentation:** [Architecture](docs/ARCHITECTURE.md) · [Capabilities](docs/CAPABILITIES.md) · [Status](docs/STATUS.md) · [Roadmap](docs/ROADMAP.md) · [Notes Vault](docs/NOTES.md) · [Local Profile](docs/LOCAL.md) · [Chelus Legacy](legacy/README.md) · [Changelog](CHANGELOG.md)
+**Documentation:** [Architecture](docs/ARCHITECTURE.md) · [Capabilities](docs/CAPABILITIES.md) · [Status](docs/STATUS.md) · [Roadmap](docs/ROADMAP.md) · [Notes Vault](docs/NOTES.md) · [Local Profile](docs/LOCAL.md) · [Chelus Legacy](legacy/README.md) · [Changelog](docs/CHANGELOG.md)
 
 **Guides:** the product site at [clankclub.github.io/chelus](https://clankclub.github.io/chelus/) walks through setup, Telegram, notes, tools, and scheduling.
 

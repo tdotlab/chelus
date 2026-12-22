@@ -121,7 +121,7 @@ count = 0
 
 
 def scroll_to(what):
-    """The list in the drawer only shows what fits."""
+    """The list in the sidebar only shows what fits."""
     for _ in range(6):
         if find(what):
             return
@@ -141,8 +141,16 @@ def shot(name):
     print("picture", path.name)
 
 
+def place(name):
+    """Opens one of the sidebar's pages, checks it, and comes back to chat."""
+    tap("Menu")
+    scroll_to(name)
+    tap(name)
+    see("Back")
+
+
 def new_chat():
-    tap("Conversations")
+    tap("Menu")
     tap("New conversation")
     see("This isn't Chelus yet")
 
@@ -232,7 +240,15 @@ def chat():
     see("Morning reading,", 30)
     shot("job")
 
-    tap("Conversations")
+    for name, inside in (("Files", "~"), ("Memory", "About you"), ("Notes", "Made up by the stand-in"),
+                         ("Skills", "systematic-debugging"), ("Jobs", "Made up by the stand-in")):
+        place(name)
+        see(inside)
+        shot(name.lower())
+        back()
+        gone("Back")
+
+    tap("Menu")
     scroll_to("Fix the notes backup")
     time.sleep(.4)
     shot("drawer")
@@ -262,7 +278,7 @@ def chat():
     see("only a stand-in for Chelus", 30)
     back()
 
-    tap("Conversations")
+    tap("Menu")
     scroll_to("Fix the notes backup")
     tap("Fix the notes backup")
     see("unchanged since Friday")
@@ -337,7 +353,7 @@ def terminal():
     see("Run a shell command on the phone", 40)
     time.sleep(.6)
     shot("ask-light")
-    tap("Conversations")
+    tap("Menu")
     see("Needs an OK")
     time.sleep(.4)
     shot("drawer-light")

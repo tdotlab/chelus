@@ -330,4 +330,98 @@ public class LinkTest {
         clock.run(100);
         assertEquals("/home", chelus.open.items.get(0).screen);
     }
+
+    /** Turns the clock in small steps and notes each change in what the avatar and header go by. */
+    private String states(long millis) {
+        StringBuilder seen = new StringBuilder();
+        String was = "";
+        for (long t = 0; t < millis; t += 50) {
+            clock.run(50);
+            String now = chelus.anyAsking() ? "asking" : chelus.reaching() ? "reaching"
+                    : chelus.making() ? "making" : chelus.working() ? "working" : "idle";
+            if (now.equals(was)) continue;
+            was = now;
+            seen.append(now).append(' ');
+        }
+        return seen.toString().trim();
+    }
+
+    @Test
+    public void changingAFileCountsAsMakingSomething() {
+        send("Change a file for me");
+        assertEquals("working asking", states(9000).replaceFirst("^(working|making|idle| )*(?=working asking)", ""));
+        chelus.answer(chelus.open.ask, "once");
+        String after = states(10000);
+        assertTrue(after, after.contains("making"));
+        assertTrue(after, after.endsWith("idle"));
+    }
+
+    @Test
+    public void tryingTheModelAgainCountsAsReaching() {
+        send("Lose the connection");
+        String seen = states(9000);
+        assertTrue(seen, seen.contains("reaching"));
+        assertTrue(seen, seen.endsWith("idle"));
+    }
+
+    @Test
+    public void aJobCountsAsWorkingUntilItIsDone() {
+        send("Finish a job");
+        String seen = states(10000);
+        assertTrue(seen, seen.endsWith("idle working idle"));
+    }
+
+    @Test
+    public void whatChelusKeepsIsListedAndRead() {
+        List<Kept> got = new ArrayList<>();
+        for (String method : new String[] {"memory.list", "note.list", "skill.list", "job.list"}) {
+            got.clear();
+            chelus.list(method, (kept, problem) -> {
+                assertNull(problem);
+                got.addAll(kept);
+            });
+            clock.run(100);
+            assertFalse(method, got.isEmpty());
+        }
+        StringBuilder words = new StringBuilder();
+        chelus.read("skill.read", "arxiv", (text, problem) -> words.append(text));
+        clock.run(100);
+        assertTrue(words.length() > 0);
+    }
+
+    @Test
+    public void memoryIsHeadedByWhoseItIs() throws Exception {
+        List<Kept> kept = Kept.from("memory.list", new JSONObject("{\"memory\":{\"used\":3,\"limit\":2200,"
+                + "\"entries\":[{\"id\":\"a\",\"text\":\"one\"}]},\"user\":{\"used\":0,\"limit\":1375,\"entries\":[]}}"));
+        assertEquals("What Chelus has learned", kept.get(0).title);
+        assertTrue(kept.get(0).heading);
+        assertEquals("one", kept.get(1).title);
+        assertEquals("About you", kept.get(2).title);
+        assertEquals(3, kept.size());
+    }
+
+    @Test
+    public void aJobSaysWhenItRunsAndHowItWent() throws Exception {
+        List<Kept> kept = Kept.from("job.list", new JSONObject("{\"jobs\":[{\"id\":\"j1\",\"name\":\"Digest\","
+                + "\"prompt\":\"Read\",\"schedule\":\"every 1d\",\"state\":\"scheduled\",\"next_at\":5,"
+                + "\"last\":{\"status\":\"completed\"}},{\"id\":\"j2\",\"name\":\"Old\",\"schedule\":\"once\","
+                + "\"state\":\"paused\",\"next_at\":null,\"last\":null}]}"));
+        assertEquals("every 1d, scheduled. Last run: completed", kept.get(0).under);
+        assertEquals("j1", kept.get(0).name);
+        assertEquals(5, kept.get(0).at, 0);
+        assertEquals("once, paused", kept.get(1).under);
+        assertEquals(0, kept.get(1).at, 0);
+    }
+
+    @Test
+    public void nothingIsAskedForOnceTheOtherEndIsGone() {
+        chelus.closed("Android stopped Chelus.");
+        clock.run(10);
+        assertTrue(chelus.lost);
+        assertFalse(chelus.reaching());
+        StringBuilder said = new StringBuilder();
+        chelus.list("note.list", (kept, problem) -> said.append(problem.message));
+        chelus.read("note.read", "a", (text, problem) -> said.append('|').append(problem.message));
+        assertEquals("Chelus isn't running.|Chelus isn't running.", said.toString());
+    }
 }

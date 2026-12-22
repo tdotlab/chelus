@@ -5,17 +5,20 @@ terminal, the home folder's files, memory, notes, skills, jobs and past conversa
 views in Java, no outside libraries, so nearly all of the download is the small Linux system it
 carries.
 
-**Where it stands:** chat works against a **stand-in**. `StandIn.java` plays a few scenes over the
-same messages the real `chelus app` will use ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)). It
-can't think, go online or run anything, and the app says so on screen. The Memory, Notes, Skills and
-Jobs pages are read-only and, for now, show the stand-in's made-up samples, labelled as such. The
-**terminal and Files are real**: bash, `apt` and `pkg` from a trimmed Termux, and the folder they work
-in. The first run, storage, running jobs and notifications are not built yet. Nothing has run on a
-phone, only on emulators and in tests.
+**Where it stands:** the app runs Chelus itself. `chelus app` ships inside the APK and talks to the
+screen over a pipe ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)), so chat, approvals, stop,
+history and search are real, and you connect a model in the app (ChatGPT sign-in or an API key). The
+terminal and Files share the same home folder and programs as chat. Nothing has run on a real phone
+yet.
+
+Not built: waking the phone for scheduled jobs (they run only while Chelus is open and the phone is
+awake), approval notifications, the storage and package screens, editing or deleting memory, notes,
+skills and jobs from their pages, loading more than the last 30 turns of a conversation, a lasting
+signing key, and upgrading the Linux base when the app updates.
 
 ## Get a test build
 
-Every push that touches `android/` builds one. On GitHub, open **Actions**, then **Android app**,
+Every push that touches `android/` or the Rust source builds one. On GitHub, open **Actions**, then **Android app**,
 then the newest run with a green check. Under **Artifacts**, `chelus-test-N-arm64.apk` is the app for
 nearly every phone of the last years, and `-arm32.apk` for small ones that still run 32-bit Android,
 like the Galaxy A10e (`-x64.apk` is for emulators). You have to be signed in to GitHub to download it.
@@ -26,34 +29,44 @@ cleared: remove the old app first. A lasting key has not been made yet.
 
 ## Build it yourself
 
-With JDK 17 and the Android SDK (platform 36):
+With JDK 17, the Android SDK (platform 36) and NDK, and Rust:
 
 ```sh
 cd android
-python3 base/build-base.py aarch64 app/src/arm64/assets   # needs dpkg-deb
+rustup target add aarch64-linux-android
+base/build-chelus.sh arm64                                # Chelus itself
+python3 base/build-base.py aarch64 app/src/arm64/assets   # the Linux base; needs dpkg-deb
 ./gradlew testArm64ReleaseUnitTest assembleArm64Release
 ```
 
-The APK lands in `app/build/outputs/apk/arm64/release/`, signed with your machine's debug key. Without
-the first line it still builds, and the terminal runs Android's own bare shell instead.
+For 32-bit phones use `arm32`, `armv7-linux-androideabi` and `arm`. The APK lands in
+`app/build/outputs/apk/arm64/release/`, signed with your machine's debug key. It refuses to package
+without Chelus. Without the base it still builds, and the terminal runs Android's own bare shell.
+
+To also run the tests that drive a real Chelus, build one for your machine (`cargo build`) and set
+`CHELUS_BIN` to it. Without that they are skipped.
 
 ## Code map (`app/src/main/java/com/chelus/`)
 
 - `link/`: everything that talks to Chelus, with no Android in it, so it's tested on a plain JVM.
-  `Link` is the pipe, `Chelus` the requests and events, `Conversation` what a chat looks like on
-  screen, `StandIn` the pretend other end.
+  `Link` is the pipe and `ProcessLink` the real one, to `chelus app`; `Chelus` is the requests and
+  events, `Conversation` what a chat looks like on screen. Tests use `StandIn`, a scripted other end.
 - `ui/`: colors and type (`Look`), the avatar (`AvatarState` decides, `Avatar` draws), the head that
   looks over the approval panel (`Peek`), Markdown (`Markdown`, `Prose`).
 - `MainActivity` is the only screen. `Header` stays put while chat and terminal trade places.
   `Transcript`, `AskPanel` and `Composer` are the chat; `Drawer` is the sidebar; `Shelf` holds the
-  pages it opens (`Files`, and `Library` for memory, notes, skills and jobs); `Inside` is the page
-  behind the avatar; `Sheet` is the menus.
+  pages it opens (`Files`, `ModelPages` for signing in and picking a model, and `Library` for memory,
+  notes, skills and jobs); `Inside` is the page behind the avatar; `Sheet` is the menus.
+- `App` starts Chelus once the Linux base is unpacked. `Keep` is the foreground service that holds
+  the phone awake while Chelus works.
 - `term/`: `Base` unpacks the Linux system once, `Shell` is the one shell behind the terminal, and
   `Above` prints Chelus's commands above its prompt. `TerminalPane` is what you see of it.
 - `../terminal/` (module): Termux's terminal engine and view. Its README lists what was changed.
 - `../base/`: `build-base.py` makes the Linux system from Termux's prebuilt packages. `files/` is what
   Chelus adds, above all `retarget`, which renames each package that `apt` installs later.
-- `ci/walk.py` taps through the app on an emulator, takes pictures and fails on a crash.
+  `build-chelus.sh` cross-compiles Chelus to `jniLibs/<abi>/libchelus.so`: Android only unpacks and
+  runs files named like libraries.
+- `ci/walk.py` taps through the app on an emulator, with a pretend model, and fails on a crash.
   `ci/tools.py` runs the ARM builds of the Linux system on ARM machines, as the emulators are x86.
 
 ## The avatar

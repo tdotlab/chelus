@@ -33,6 +33,14 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
   - Bare `chelus notes`, `chelus cron run` for `--no-agent` jobs (no API key required), custom URL validation, and `login --status`/`--logout` verified.
 - **Not yet verified on device (Rust):** live Telegram interactive cards, Termux `aarch64` and `armv7` release binaries, multi-day unattended bridge/cron operation, and native Windows builds (Unix-only calls currently remain).
 
+## Android app (`android/`)
+
+Updated 2026-12-22. The APK carries `chelus app`, the Termux-derived base and the app; see [android/README.md](../android/README.md) for what is not built.
+
+- **Verified on a PC only:** unit tests, including six that drive a real host `chelus app` through the app's own link against a pretend model; lint; release builds for arm64, arm32 and x86_64; and the first-run, API-key, reply and approval screens rendered on the JVM against a real host binary.
+- **Not verified:** the app has not started on an emulator or phone. The Android-built binaries have not been executed. ChatGPT sign-in and a real model have not been tried from the app. `android/ci/walk.py` was rewritten for the real back end and has not been run.
+- **Known risk:** Android 12 and later may kill child processes of apps that start many of them, which can affect long terminal jobs.
+
 ## Android app back end (`chelus app`)
 
 Added 2026-12-21. [APP_PROTOCOL.md](APP_PROTOCOL.md) describes it; the app itself lives in `android/`.

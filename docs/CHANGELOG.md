@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Android app:** the app now runs Chelus itself in place of the stand-in: it ships the program and a trimmed Termux in the APK, signs in to ChatGPT or takes an API key, and stays awake while Chelus works. `chelus app` seeds the starter skills like the other entry points do.
 - **Starter skills auto-seeding (Rust):** First-run setup and the first full-profile run of `chat`, `ask`, `telegram`, or agent `cron run` now install the 4 built-in starter skills once automatically (tracked by `<data_dir>/.starters_seeded`), without overwriting existing edits or resurrecting deleted skills.
 - **Repository reorganization:** Promoted the Rust implementation to the flagship **Chelus** at the repository root (`src/`, `Cargo.toml`, `tests/*.rs`, `install.sh` now defaults to `main`). Moved the finished, dependency-free Python 3.11+ edition into [`legacy/`](legacy/README.md) as **Chelus Legacy** (frozen, not maintained in feature-parity lockstep).
 - **Setup & CLI overhaul (Rust & Legacy):** Added `chelus setup [provider|telegram|web|features|skills|env]`, `chelus status`/`doctor`, `chelus login [--status|--import|--logout]`, `chelus reasoning`, `chelus config`, `chelus env`, `chelus jobs`, `chelus persona`, `chelus skills install-starters`, `chelus telegram [run|setup|guests]` with interactive TTY auto-setup, and extra chat `/` commands. Rust compiles all 4 starter skills straight into the binary.

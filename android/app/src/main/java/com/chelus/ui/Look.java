@@ -26,6 +26,8 @@ public final class Look {
 
     public final boolean dark;
     public final int bg, card, soft, rule, ink, mute, title, bad;
+    /** A wash of maroon for what is picked, and the maroon line around the avatar. */
+    public final int tint, ring;
     /** Maroon, the text on it, and the text on a button that sits on it. */
     public final int fill = 0xFF560D17, on = 0xFFF5F5F5;
 
@@ -44,6 +46,8 @@ public final class Look {
         mute = dark ? 0xFF9A9A9A : 0xFF5E5E5E;
         title = dark ? 0xFFECECEC : fill;
         bad = dark ? 0xFFE5B454 : fill;
+        tint = dark ? 0xFF2C1418 : 0xFFF0DEE0;
+        ring = dark ? 0xFF8E1F2F : fill;
     }
 
     public static boolean isDark(Context c) {

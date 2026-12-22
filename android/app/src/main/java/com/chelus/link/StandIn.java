@@ -144,6 +144,24 @@ public final class StandIn implements Link {
                 }
                 break;
             case "approval.answer": answer(call, p); break;
+            case "memory.list": yes(call, sampleMemory()); break;
+            case "note.list": yes(call, json("notes", new JSONArray().put(json("name", "Sample note", "updated", now.seconds() - 3600)), "total", 1)); break;
+            case "note.read":
+                yes(call, json("name", p.optString("name"), "text", "# Sample note\n\nThis note is made up by the stand-in. "
+                        + "With the real Chelus, this page shows the Markdown notes it keeps.", "rev", "0"));
+                break;
+            case "skill.list": yes(call, sampleSkills()); break;
+            case "skill.read":
+                yes(call, json("name", p.optString("name"), "text", "# " + p.optString("name") + "\n\nThe stand-in only "
+                        + "has the names. With the real Chelus, this page shows the skill's instructions.",
+                        "files", new JSONArray()));
+                break;
+            case "job.list":
+                yes(call, json("jobs", new JSONArray().put(json("id", "sample", "name", "Sample job",
+                        "schedule", "every day at 07:00", "state", "scheduled",
+                        "prompt", "Made up by the stand-in: find three papers worth opening.",
+                        "next_at", now.seconds() + 3600))));
+                break;
             case "shell.folder":
                 folder = p.optString("path");
                 yes(call, json("folder", folder));
@@ -177,6 +195,28 @@ public final class StandIn implements Link {
         chat.after = null;
         out(json("event", "approval.closed", "id", a.optString("id"), "turn", a.optString("turn"),
                 "step", a.optString("step"), "outcome", outcome, "choice", choice == null ? JSONObject.NULL : choice));
+    }
+
+    // ---- What it pretends to keep. The screens that show these say they are samples.
+
+    private static JSONObject sampleMemory() {
+        return json("memory", json("used", 62, "limit", 2200, "entries",
+                        new JSONArray().put(json("id", "m1", "text", "Sample: notes are backed up on Sunday evenings."))),
+                "user", json("used", 39, "limit", 1375, "entries",
+                        new JSONArray().put(json("id", "u1", "text", "Sample: prefers short, direct answers."))));
+    }
+
+    /** The names and descriptions of the skills Chelus starts with. */
+    private static JSONObject sampleSkills() {
+        String[][] starters = {
+                {"arxiv", "Use when finding or reading arXiv research papers."},
+                {"blocked-page-recovery", "Use when web_fetch hits a 403, 429, bot wall or paywall."},
+                {"grounded-citations", "Use when an answer rests on pages you fetched."},
+                {"systematic-debugging", "Use when something fails and the cause is unknown."},
+        };
+        JSONArray all = new JSONArray();
+        for (String[] s : starters) all.put(json("name", s[0], "description", s[1], "pinned", false));
+        return json("skills", all);
     }
 
     // ---- Scenes
@@ -370,7 +410,8 @@ public final class StandIn implements Link {
         } else if (t.contains("finish a job")) {
             s.pause(300).say("Here's what a job looks like when it reports back.").done();
             long when = s.at + 900;
-            later.after(when, () -> out(json("event", "job.done", "run", ++next, "job", "seed", "name", "Morning reading",
+            later.after(when, () -> out(json("event", "job.start", "run", next + 1, "job", "seed", "name", "Morning reading")));
+            later.after(when + 1500, () -> out(json("event", "job.done", "run", ++next, "job", "seed", "name", "Morning reading",
                     "status", "ok", "finished_at", now.seconds(),
                     "text", "Three papers worth opening today. The first one is short.")));
         } else if (lines > 0) {

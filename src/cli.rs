@@ -286,6 +286,7 @@ fn pick_session(store: &Store, new: bool, session: Option<i64>) -> Result<i64, C
 
 fn cmd_chat(s_in: &Settings, new: bool, session: Option<i64>) -> Result<i32, ConfigError> {
     let mut s = s_in.clone();
+    let mut ran_wizard = false;
     let key = match load_api_key(&s) {
         Ok(k) => k,
         Err(e) => {
@@ -293,12 +294,16 @@ fn cmd_chat(s_in: &Settings, new: bool, session: Option<i64>) -> Result<i32, Con
                 && std::io::IsTerminal::is_terminal(&io::stdout())
             {
                 s = crate::setup::run_wizard(&s)?;
+                ran_wizard = true;
                 load_api_key(&s)?
             } else {
                 return Err(e);
             }
         }
     };
+    if !ran_wizard {
+        crate::manage::seed_starter_skills_once(&s, term::stdout_is_tty());
+    }
     let s_ref = &s;
     let store = Store::open(&s_ref.db_path())
         .map_err(|e| ConfigError(format!("cannot open history database: {e}")))?;
@@ -516,6 +521,7 @@ fn cmd_ask(
     text: Vec<String>,
 ) -> Result<i32, ConfigError> {
     let key = load_api_key(s)?;
+    crate::manage::seed_starter_skills_once(s, false);
     let store = Store::open(&s.db_path())
         .map_err(|e| ConfigError(format!("cannot open history database: {e}")))?;
     let client = ProviderClient::new(s.request_timeout);
@@ -871,7 +877,9 @@ fn cmd_cron(
             let key = if job.no_agent {
                 String::new()
             } else {
-                load_api_key(s).map_err(|e| cron::CronError(e.0))?
+                let k = load_api_key(s).map_err(|e| cron::CronError(e.0))?;
+                crate::manage::seed_starter_skills_once(s, false);
+                k
             };
             let client = ProviderClient::new(s.request_timeout);
             let mut runner = cron::Runner {
@@ -1254,6 +1262,7 @@ fn cmd_telegram(s_in: &Settings, action: &str, rest: &[String]) -> Result<i32, C
         }
         "run" => {
             let mut s = s_in.clone();
+            let mut ran_wizard = false;
             if std::io::IsTerminal::is_terminal(&io::stdin())
                 && std::io::IsTerminal::is_terminal(&io::stdout())
             {
@@ -1265,7 +1274,11 @@ fn cmd_telegram(s_in: &Settings, action: &str, rest: &[String]) -> Result<i32, C
                 if load_api_key(&s).is_err() {
                     println!("Model provider isn't configured yet — let's set it up now.");
                     s = crate::setup::run_wizard(&s)?;
+                    ran_wizard = true;
                 }
+            }
+            if !ran_wizard {
+                crate::manage::seed_starter_skills_once(&s, false);
             }
             crate::telegram::run(&s)
         }

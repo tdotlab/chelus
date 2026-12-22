@@ -392,6 +392,10 @@ public final class StandIn implements Link {
         } else if (t.contains("lose the connection")) {
             s.shell("df -h /data", "/dev/block/dm-8  228G  222G  6.1G  98% /data\n", "6.1 GB free of 256 GB", 600, 0)
                     .run(() -> out(json("event", "turn.waiting", "turn", s.turn, "attempt", 1, "of", 2,
+                            "retry_at", now.seconds() + 2,
+                            "error", json("type", "offline", "message", "The phone lost its connection."))))
+                    .pause(2000)
+                    .run(() -> out(json("event", "turn.waiting", "turn", s.turn, "attempt", 2, "of", 2,
                             "retry_at", now.seconds() + 4,
                             "error", json("type", "offline", "message", "The phone lost its connection."))))
                     .pause(4000)

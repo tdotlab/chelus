@@ -142,8 +142,14 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     @Override
     protected void onStart() {
         super.onStart();
-        // Android may have ended Chelus while the app was away.
-        chelus.restart(false);
+        chelus.front(true);
+    }
+
+    @Override
+    protected void onStop() {
+        // Turning the phone starts the new screen before the old one stops.
+        if (!isChangingConfigurations()) chelus.front(false);
+        super.onStop();
     }
 
     @Override
@@ -208,12 +214,12 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
 
     /** Sends a message, or says why it can't go yet and leaves it where it was typed. */
     private boolean say(String text, List<String> files, String screen) {
-        if (!chelus.connected) {
-            chelus.restart(false);
-            Toast.makeText(this, "Chelus is still starting", Toast.LENGTH_SHORT).show();
+        // Typed before Chelus is up, one message waits for it.
+        if (chelus.holdsMessage()) {
+            Toast.makeText(this, "Your last message goes out as soon as Chelus is up", Toast.LENGTH_SHORT).show();
             return false;
         }
-        if (!chelus.model.ready) {
+        if (chelus.connected && !chelus.model.ready) {
             openModel();
             return false;
         }
@@ -410,7 +416,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
 
     /** What Chelus is doing, in a word or two. It is one agent, so this counts every conversation. */
     static String now(Chelus chelus) {
-        if (!chelus.connected) return chelus.lost ? "Not running" : "Connecting";
+        if (!chelus.connected) return chelus.lost ? "Not running" : "Waking up";
         if (chelus.anyAsking()) return "Needs an OK";
         if (chelus.reaching()) return "Reconnecting";
         if (chelus.making()) return "Making something";

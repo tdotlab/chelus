@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -56,6 +58,7 @@ public final class App extends Application {
         base.watch(this::begin);
         begin();
         watchBattery();
+        watchNetwork();
     }
 
     public Base base() { return base; }
@@ -133,6 +136,20 @@ public final class App extends Application {
         } catch (RuntimeException e) {
             // Android may refuse from the background. The work goes on for as long as it lets us.
             Log.w(TAG, "can't change the foreground service", e);
+        }
+    }
+
+    // ---- Network
+
+    /** A new network makes connections over the last one useless, and ends any wait for one. */
+    private void watchNetwork() {
+        try {
+            getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network n) { main.post(chelus::wake); }
+            });
+        } catch (RuntimeException e) {
+            // Some phones limit these. Coming back to the app does the same job.
+            Log.w(TAG, "can't watch the network", e);
         }
     }
 

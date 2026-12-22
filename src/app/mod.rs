@@ -480,6 +480,10 @@ fn handle(app: &Arc<App>, store: &Store, method: &str, p: Value) -> Act {
         "storage" | "package" => package_method(app, method, p),
         "signin" | "key" | "model" => setup::handle(app, method, p),
         "memory" | "note" | "skill" | "change" => library::handle(app, method, p),
+        "device" if method == "device.wake" => {
+            crate::stream::wake();
+            Act::Now(Ok(json!({})))
+        }
         "device" if method == "device.battery" => {
             let mut v = serde_json::Map::new();
             if let Some(n) = p.get("percent").and_then(Value::as_f64) {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Coming back to the Android app is quiet:** the first message after the phone slept went out over a connection that had died meanwhile, failed, and was reported as "Reconnecting". Chelus now drops connections that sat idle, replaces a dead one without counting it as a failure, and stops waiting when the app returns or the network changes (`device.wake`). The app keeps the first hiccup to itself, brings an ended Chelus back with the same conversation open, and holds a message typed too early instead of refusing it.
+- **Android packages with plain setup scripts install:** `proot-distro` and `nodejs-lts` ship a setup script without its execute bit, and `dpkg-deb` refused to repack them. App updates now also bring the fixed hook to systems that are already unpacked.
+- **The Android avatar moves:** five videos of the new turtle, with a still under them in place of the black circle.
 - **New public face:** README and site reframed from a phone agent to one small agent for any device, with a per-device record of what is proven (Termux, a jailbroken Kindle, the Android app). The site now documents the Rust flagship; it still described the Python edition.
 - **Android app:** the app now runs Chelus itself in place of the stand-in: it ships the program and a trimmed Termux in the APK, signs in to ChatGPT or takes an API key, and stays awake while Chelus works. `chelus app` seeds the starter skills like the other entry points do.
 - **Starter skills auto-seeding (Rust):** First-run setup and the first full-profile run of `chat`, `ask`, `telegram`, or agent `cron run` now install the 4 built-in starter skills once automatically (tracked by `<data_dir>/.starters_seeded`), without overwriting existing edits or resurrecting deleted skills.

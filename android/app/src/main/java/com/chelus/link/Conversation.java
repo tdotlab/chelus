@@ -314,6 +314,16 @@ public final class Conversation {
         problem(p);
     }
 
+    /** The same, when there is nothing to tell anyone. */
+    void quiet() {
+        ask = null;
+        if (turn != null) end(turn);
+        for (int i = items.size() - 1; i >= 0; i--) {
+            Problem p = items.get(i).problem;
+            if (items.get(i).waiting || p != null && p.type.equals("gone")) items.remove(i);
+        }
+    }
+
     private void end(String which) {
         ended.add(which);
         if (turn != null && !turn.isEmpty() && !turn.equals(which)) return;

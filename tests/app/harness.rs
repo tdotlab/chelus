@@ -21,6 +21,9 @@ pub enum Bit {
     Wait(u64),
     /// Drops the connection in the middle of the answer.
     Cut,
+    /// Finishes the answer and lets the client believe the connection stays open, then hangs up
+    /// after this many milliseconds.
+    Keep(u64),
 }
 
 #[derive(Clone)]
@@ -132,9 +135,17 @@ fn serve(
             write!(stream, "HTTP/1.1 {code} X\r\n{extra}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
         }
         Resp::Stream(bits) => {
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")?;
+            let after = if bits.iter().any(|b| matches!(b, Bit::Keep(_))) { "keep-alive" } else { "close" };
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: {after}\r\n\r\n")?;
             for b in bits {
                 match b {
+                    Bit::Keep(ms) => {
+                        write!(stream, "0\r\n\r\n")?;
+                        stream.flush()?;
+                        thread::sleep(Duration::from_millis(ms));
+                        // Closing with the next request unread answers it with a reset.
+                        return Ok(());
+                    }
                     Bit::Say(s) => write!(stream, "{:x}\r\n{s}\r\n", s.len())?,
                     Bit::Wait(ms) => thread::sleep(Duration::from_millis(ms)),
                     Bit::Cut => return Ok(()),

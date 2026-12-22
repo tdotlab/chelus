@@ -384,6 +384,59 @@ fn a_broken_stream_starts_over() {
     assert_eq!(c.events("turn.waiting")[0]["error"]["type"], "offline");
 }
 
+fn kept(text: &str, ms: u64) -> Resp {
+    let Resp::Stream(mut bits) = say(&[text]) else { unreachable!() };
+    bits.push(Bit::Keep(ms));
+    Resp::Stream(bits)
+}
+
+#[test]
+fn a_connection_that_died_while_the_phone_slept_is_not_a_failure() {
+    // The server lets the second request arrive on the old connection and then resets it.
+    let mock = Mock::new(|_, n| if n == 0 { kept("One.", 700) } else { say(&["Two."]) });
+    let phone = Phone::with(&mock, "api_max_retries = 0");
+    let mut c = phone.hello();
+    let s = c.session();
+    assert_eq!(c.talk(s, "Hi")["reply"], "One.");
+    assert_eq!(c.talk(s, "Still there?")["reply"], "Two.", "not even a retry was allowed");
+    assert!(c.events("turn.waiting").is_empty());
+    assert!(c.events("reply.reset").is_empty());
+}
+
+#[test]
+fn coming_back_ends_the_wait_for_a_lost_connection() {
+    let mock = Mock::new(|_, n| if n < 3 { Resp::Stream(vec![words("Hal"), Bit::Cut]) } else { say(&["Back."]) });
+    // The waits after the first and second failure are 2 to 3 and 4 to 6 seconds, the third 8 to 12.
+    let phone = Phone::with(&mock, "api_max_retries = 5");
+    let mut c = phone.hello();
+    let s = c.session();
+    let begun = std::time::Instant::now();
+    c.send(s, "Hi");
+    for _ in 0..3 {
+        c.event("turn.waiting");
+        c.ok("device.wake", json!({}));
+    }
+    assert_eq!(c.event("turn.done")["reply"], "Back.");
+    assert!(begun.elapsed().as_secs() < 6, "{:?}", begun.elapsed());
+}
+
+#[test]
+fn coming_back_does_not_hurry_a_service_that_asked_for_time() {
+    let mock = Mock::new(|_, n| match n {
+        0 => Resp::Head(429, "Retry-After: 2\r\nContent-Type: text/plain", "wait".to_string()),
+        _ => say(&["Fine."]),
+    });
+    let phone = Phone::with(&mock, "api_max_retries = 2");
+    let mut c = phone.hello();
+    let s = c.session();
+    let begun = std::time::Instant::now();
+    c.send(s, "Hi");
+    c.event("turn.waiting");
+    c.ok("device.wake", json!({}));
+    assert_eq!(c.event("turn.done")["reply"], "Fine.");
+    assert!(begun.elapsed().as_millis() >= 1900, "{:?}", begun.elapsed());
+}
+
 #[test]
 fn servers_that_dont_stream_still_work() {
     let plain = |text: &str| json!({ "choices": [{ "message": { "role": "assistant", "content": text }, "finish_reason": "stop" }] });

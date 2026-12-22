@@ -189,7 +189,9 @@ Adding a package is two calls, so nothing downloads before the size is on screen
 
 An id or `rev` that no longer matches gets `changed`: list or read again first.
 
-## Battery
+## The device
+
+`device.wake`, sent when the app comes back to the front and when the network changes. Connections kept from before are dropped, and a wait for a lost connection ends now instead of at `retry_at`. A wait that the service asked for goes on. A kept connection that turns out to be dead never leads to `turn.waiting`: Chelus opens a new one and carries on.
 
 `device.battery {"percent":81,"charging":false,"temperature":29.5}`, sent when it changes. Chelus's battery tool answers from it, so no Termux add-on is needed.
 

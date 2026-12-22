@@ -96,6 +96,23 @@ public final class Chelus implements Link.Ear {
     private static final Set<String> MAKES = new HashSet<>(Arrays.asList(
             "write_file", "edit_file", "note_write", "note_edit", "skill_manage"));
 
+    /** A connection that comes back within this long was never worth a word. */
+    static final long HUSH_MS = 5000;
+    /** Chelus is brought back by itself at most once in this long, so one that keeps dying is seen. */
+    static final long REVIVE_MS = 60_000;
+
+    /** A message typed before Chelus could take it. */
+    private static final class Held {
+        final String words, screen;
+        final List<String> files;
+
+        Held(String words, List<String> files, String screen) {
+            this.words = words;
+            this.files = files;
+            this.screen = screen;
+        }
+    }
+
     /** How the phone writes a time of day. Android knows, this class does not. */
     public interface Clock { String time(double seconds); }
 
@@ -110,6 +127,8 @@ public final class Chelus implements Link.Ear {
     private final Map<Long, String> busy = new HashMap<>();
     /** Turns that can't reach the model and will try again. */
     private final Set<String> retrying = new HashSet<>();
+    /** Turns whose first lost connection hasn't been mentioned, with the event that would say it. */
+    private final Map<String, JSONObject> hushed = new HashMap<>();
     /** Steps under way that are writing something, and whose conversation each is in. */
     private final Map<String, Long> making = new HashMap<>();
     private final Set<String> jobs = new HashSet<>();
@@ -118,7 +137,12 @@ public final class Chelus implements Link.Ear {
     private Watcher watcher;
     private Commands commands;
     private Runnable activity;
-    private boolean started, greeted;
+    private boolean started, greeted, front, revived;
+    /** Counts starts, so an answer to an earlier one is known for what it is. */
+    private int starts;
+    private Held held;
+    /** Conversations Chelus was working in when it went away. */
+    private final Set<Long> cut = new HashSet<>();
     private JSONObject battery;
 
     public Conversation open = new Conversation(0);
@@ -152,8 +176,10 @@ public final class Chelus implements Link.Ear {
         lost = false;
         connected = false;
         greeted = false;
+        int mine = ++starts;
         link.start(this);
         request("hello", json("protocol", 1, "app", "0.1", "folder", folder), (r, p) -> {
+            if (mine != starts) return;
             if (r == null) { lost = true; open.cutOff(p); tell(); return; }
             connected = true;
             greeted = true;
@@ -172,25 +198,55 @@ public final class Chelus implements Link.Ear {
                 Conversation.Ask ask = new Conversation.Ask(a.optJSONObject(i));
                 asks.put(ask.session, ask);
             }
-            openChat(r.optLong("session"));
+            // Back to where the person was, if there was such a place.
+            long latest = r.optLong("session");
+            if (open.id > 0 && open.id != latest) openChat(open.id, latest);
+            else openChat(latest);
             tell();
         });
         tell();
     }
 
-    /** Starts Chelus again if it's gone, or with {@code anyway} even if it isn't. */
+    /**
+     * Starts Chelus again if it's gone, or with {@code anyway} even if it isn't. The conversation
+     * stays on screen meanwhile, and the same one is open afterwards.
+     */
     public void restart(boolean anyway) {
         if (!started || !lost && !anyway) return;
         link.stop();
+        connected = greeted = false;
+        starts++;
+        noteWork();
+        List<Answer> left = new ArrayList<>(waiting.values());
         forget();
-        open = new Conversation(open.id);
-        if (watcher != null) watcher.opened();
+        open.quiet();
         start();
+        for (Answer a : left) a.got(null, away());
+    }
+
+    /** The screen came to the front, or left it. */
+    public void front(boolean now) {
+        front = now;
+        if (!now) return;
+        // Android may have ended Chelus, and its connections, while the app was away.
+        if (lost) restart(false);
+        else wake();
+    }
+
+    /** The way to the network may have changed: old connections are no good, and waiting is over. */
+    public void wake() { if (connected) request("device.wake", new JSONObject(), (r, p) -> {}); }
+
+    private void noteWork() {
+        cut.addAll(busy.keySet());
+        if (open.turn != null) cut.add(open.id);
+        // These wait for an answer, and still will when Chelus is back.
+        cut.removeAll(asks.keySet());
     }
 
     /** Everything that was only true of the program that is gone. */
     private void forget() {
         retrying.clear();
+        hushed.clear();
         making.clear();
         jobs.clear();
         busy.clear();
@@ -205,15 +261,21 @@ public final class Chelus implements Link.Ear {
 
     // ---- What the screens ask for
 
-    public void openChat(long id) {
+    public void openChat(long id) { openChat(id, 0); }
+
+    /** With another to open if this one is gone, or 0. */
+    private void openChat(long id, long otherwise) {
         Conversation running = live.get(id);
         if (running != null && running.turn != null) { settle(running); return; }
         request("chat.open", json("session", id), (r, p) -> {
+            if (r == null && otherwise > 0) { openChat(otherwise); return; }
             if (r == null) { open.problem(p); tell(); return; }
             Conversation c = new Conversation(id);
             c.load(r);
             c.ask = asks.get(id);
             c.turn = busy.get(id);
+            if (cut.remove(id) && c.turn == null && c.ask == null)
+                c.problem(new Conversation.Problem("cut", "Chelus was stopped in the middle of this.", 0));
             settle(c);
         });
     }
@@ -223,7 +285,14 @@ public final class Chelus implements Link.Ear {
         open = c;
         live.put(c.id, c);
         if (watcher != null) watcher.opened();
+        if (held == null || !connected) return;
+        Held h = held;
+        held = null;
+        send(h.words, h.files, h.screen);
     }
+
+    /** A message is waiting for Chelus to be there. */
+    public boolean holdsMessage() { return held != null; }
 
     public void newChat() {
         if (!connected) return;
@@ -267,6 +336,13 @@ public final class Chelus implements Link.Ear {
             for (int i = 0; i < files.size(); i++) text.append(i == 0 ? "" : "\n").append(files.get(i));
         }
         open.you(text.toString()).screen = screen == null ? "" : folder;
+        if (!connected) {
+            // It goes out once Chelus is up and the conversation is open again.
+            held = new Held(words, new ArrayList<>(files), screen);
+            if (lost) restart(false);
+            tell();
+            return;
+        }
         dispatch(open, text.toString(), files, screen);
     }
 
@@ -427,15 +503,24 @@ public final class Chelus implements Link.Ear {
     @Override
     public void closed(String why) {
         main.after(0, () -> {
+            boolean was = connected, busyNow = working() || signIn != null && signIn.waiting();
             connected = false;
             greeted = false;
             lost = true;
+            starts++;
+            noteWork();
             // Whoever is still waiting for an answer gets one.
             List<Answer> left = new ArrayList<>(waiting.values());
             forget();
-            open.cutOff(new Conversation.Problem("gone", why, 0));
+            // Nobody has to hear that an idle Chelus was ended. It is back before it's needed.
+            if (was && !busyNow) open.quiet();
+            else open.cutOff(new Conversation.Problem("gone", why, 0));
             for (Answer a : left) a.got(null, away());
-            tell();
+            if (was && front && !revived) {
+                revived = true;
+                main.after(REVIVE_MS, () -> revived = false);
+                restart(false);
+            } else tell();
         });
     }
 
@@ -493,9 +578,14 @@ public final class Chelus implements Link.Ear {
             }
             default:
         }
-        // Anything more from a turn means it is no longer waiting.
-        if (event.equals("turn.waiting")) retrying.add(o.optString("turn"));
-        else if (o.has("turn")) retrying.remove(o.optString("turn"));
+        if (event.equals("turn.waiting")) {
+            if (hush(o)) return;
+            retrying.add(o.optString("turn"));
+        } else if (o.has("turn")) {
+            // Anything more from a turn means it is no longer waiting.
+            retrying.remove(o.optString("turn"));
+            hushed.remove(o.optString("turn"));
+        }
         command(event, o);
         Conversation c = live.get(session);
         if (c == null && event.equals("notice")) c = open;
@@ -503,6 +593,26 @@ public final class Chelus implements Link.Ear {
         boolean changed = c.apply(o);
         if (c.turn == null && c != open) live.remove(session);
         if (changed && c == open || !event.endsWith(".delta")) tell();
+    }
+
+    /**
+     * A phone that just woke up, or changed networks, often needs a second try. The first lost
+     * connection of a turn is kept quiet, unless it is still lost a few seconds later or fails again.
+     */
+    private boolean hush(JSONObject o) {
+        String turn = o.optString("turn");
+        JSONObject why = o.optJSONObject("error");
+        String type = why == null ? "offline" : why.optString("type");
+        if (retrying.contains(turn) || hushed.remove(turn) != null) return false;
+        if (o.optBoolean("said") || !type.equals("offline") && !type.equals("timeout")) return false;
+        hushed.put(turn, o);
+        main.after(HUSH_MS, () -> {
+            if (hushed.get(turn) != o) return;
+            put(o, "said", true);
+            hushed.remove(turn);
+            take(o.toString());
+        });
+        return true;
     }
 
     private void command(String event, JSONObject o) {

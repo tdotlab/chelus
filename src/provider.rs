@@ -1,4 +1,5 @@
 use std::io::{self, Read};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -6,6 +7,7 @@ use rand::Rng;
 use serde_json::{json, Value};
 
 use crate::config::Settings;
+use crate::store::now_secs;
 use crate::stream::{self, Delta, Live};
 
 pub const RETRY_AFTER_CAP_S: f64 = 600.0;
@@ -187,20 +189,61 @@ pub fn build_payload(
     payload
 }
 
-/// Persistent HTTP/1.1 keep-alive TLS client (eliminates per-step TLS handshake overhead on 32-bit phone).
+/// A connection that sat idle longer than this is not used again. Mobile networks and home routers
+/// forget quiet connections, and a device that slept comes back with ones that are dead at the other
+/// end. A new handshake costs less than finding that out.
+const IDLE_MAX_S: f64 = 45.0;
+
+/// HTTP/1.1 keep-alive client. Steps of one turn share a TLS connection, which small processors feel.
 pub struct ProviderClient {
+    timeout: Duration,
+    line: Mutex<Line>,
+}
+
+struct Line {
     agent: ureq::Agent,
+    /// Wall-clock time of the last use, because a monotonic clock stops while the device sleeps.
+    /// None until something has gone over it.
+    last: Option<f64>,
+    /// `stream::wakes()` when the agent was made.
+    wakes: usize,
+}
+
+fn new_agent(t: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(t.min(Duration::from_secs(30)))
+        .timeout_read(t)
+        .timeout_write(t)
+        .build()
 }
 
 impl ProviderClient {
     pub fn new(timeout_s: f64) -> Self {
-        let t = Duration::from_secs_f64(timeout_s.clamp(1.0, 1800.0));
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(t.min(Duration::from_secs(30)))
-            .timeout_read(t)
-            .timeout_write(t)
-            .build();
-        Self { agent }
+        let timeout = Duration::from_secs_f64(timeout_s.clamp(1.0, 1800.0));
+        let line = Line { agent: new_agent(timeout), last: None, wakes: stream::wakes() };
+        Self { timeout, line: Mutex::new(line) }
+    }
+
+    /// The agent to send the next request with, and whether it may hold an old connection.
+    fn agent(&self) -> (ureq::Agent, bool) {
+        let mut l = self.line.lock().unwrap_or_else(PoisonError::into_inner);
+        let (now, wakes) = (now_secs(), stream::wakes());
+        // An age below zero means the clock was set back, so nothing is known about it.
+        let stale = l.last.is_some_and(|t| !(0.0..=IDLE_MAX_S).contains(&(now - t)));
+        if stale || l.wakes != wakes {
+            *l = Line { agent: new_agent(self.timeout), last: None, wakes };
+        }
+        (l.agent.clone(), l.last.is_some())
+    }
+
+    fn used(&self) {
+        self.line.lock().unwrap_or_else(PoisonError::into_inner).last = Some(now_secs());
+    }
+
+    /// Drops every open connection.
+    fn renew(&self) {
+        let fresh = Line { agent: new_agent(self.timeout), last: None, wakes: stream::wakes() };
+        *self.line.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
     }
 
     pub fn chat(
@@ -230,13 +273,22 @@ impl ProviderClient {
     ) -> Result<Value, ProviderError> {
         let max_retries = s.api_max_retries.max(0) as usize;
         let mut attempt = 0usize;
+        let mut quiet = true;
         loop {
+            let (agent, old) = self.agent();
             let res = match live.as_deref_mut() {
-                Some(l) => self.chat_live(s, api_key, messages, tools, max_tokens, l),
-                None => self.chat_once(s, api_key, messages, tools, max_tokens),
+                Some(l) => self.chat_live(&agent, s, api_key, messages, tools, max_tokens, l),
+                None => self.chat_once(&agent, s, api_key, messages, tools, max_tokens),
             };
+            self.used();
             match res {
                 Ok(msg) => return Ok(msg),
+                // The other end had hung up on a connection kept from before. That says nothing
+                // about the network, so it is not a failed try: go again at once on a new one.
+                Err(e) if old && quiet && e.retryable && e.kind == ErrorKind::Offline => {
+                    quiet = false;
+                    self.renew();
+                }
                 Err(e) => {
                     if !e.retryable || attempt >= max_retries {
                         if attempt > 0 {
@@ -251,6 +303,11 @@ impl ProviderClient {
                         return Err(e);
                     }
                     attempt += 1;
+                    quiet = false;
+                    let gone = matches!(e.kind, ErrorKind::Offline | ErrorKind::Timeout);
+                    if gone {
+                        self.renew();
+                    }
                     let wait = match e.retry_after {
                         Some(ra) => ra.min(RETRY_AFTER_CAP_S),
                         None => jittered_backoff(attempt, BACKOFF_BASE_S, BACKOFF_MAX_S, 0.5),
@@ -259,7 +316,8 @@ impl ProviderClient {
                     match live.as_deref_mut() {
                         Some(l) => {
                             (l.on_wait)(attempt, max_retries, wait, &e);
-                            if !stream::pause(l.cancel, wait) {
+                            let on = if gone { stream::pause_or_wake(l.cancel, wait) } else { stream::pause(l.cancel, wait) };
+                            if !on {
                                 return Err(stream::stopped());
                             }
                         }
@@ -270,8 +328,10 @@ impl ProviderClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn chat_live(
         &self,
+        agent: &ureq::Agent,
         s: &Settings,
         api_key: &str,
         messages: &[Value],
@@ -280,7 +340,7 @@ impl ProviderClient {
         live: &mut Live<'_>,
     ) -> Result<Value, ProviderError> {
         let mut started = false;
-        let agent = self.agent.clone();
+        let agent = agent.clone();
         let res = {
             let on_delta = &mut *live.on_delta;
             let mut watch = |d: Delta<'_>| {
@@ -308,6 +368,7 @@ impl ProviderClient {
 
     fn chat_once(
         &self,
+        agent: &ureq::Agent,
         s: &Settings,
         api_key: &str,
         messages: &[Value],
@@ -315,14 +376,13 @@ impl ProviderClient {
         max_tokens: Option<i64>,
     ) -> Result<Value, ProviderError> {
         if s.is_codex() {
-            return self.chat_once_codex(s, messages, tools);
+            return self.chat_once_codex(agent, s, messages, tools);
         }
         let url = format!("{}/chat/completions", s.base_url.trim_end_matches('/'));
         let body = encode(&build_payload(s, messages, tools, max_tokens))?;
 
         let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
-        let mut req = self
-            .agent
+        let mut req = agent
             .post(&url)
             .set("Content-Type", "application/json")
             .set("Accept", "application/json")
@@ -354,7 +414,7 @@ pub(crate) fn transport_error(base_url: &str, t: &ureq::Transport) -> ProviderEr
     let low = msg.to_ascii_lowercase();
     if low.contains("certificate") || (low.contains("tls") && low.contains("verify")) {
         return ProviderError::permanent(format!(
-            "TLS certificate check failed for {base_url}: {msg}. Check the phone's date and time."
+            "TLS certificate check failed for {base_url}: {msg}. Check this device's date and time."
         ))
         .of(ErrorKind::Offline);
     }
@@ -1290,13 +1350,14 @@ fn codex_open(
 impl ProviderClient {
     fn chat_once_codex(
         &self,
+        agent: &ureq::Agent,
         s: &Settings,
         messages: &[Value],
         tools: &[Value],
     ) -> Result<Value, ProviderError> {
         let body = encode(&build_codex_payload(s, messages, tools))?;
         let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
-        let resp = codex_open(&self.agent, s, &body, false)?;
+        let resp = codex_open(agent, s, &body, false)?;
         let raw = read_until(resp.into_reader(), deadline, s.request_deadline)?;
         parse_codex_sse(&raw)
     }

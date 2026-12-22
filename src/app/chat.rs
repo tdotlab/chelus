@@ -23,7 +23,7 @@ use crate::learn;
 use crate::provider::{ErrorKind, ProviderError};
 use crate::review;
 use crate::store::{now_secs, Store};
-use crate::stream::pause;
+use crate::stream::pause_or_wake;
 
 const IMAGE_MAX: u64 = 10 * 1024 * 1024;
 const NEEDED_TO_CHAT: u64 = 8 * 1024 * 1024;
@@ -484,7 +484,7 @@ fn run_turn(app: &Arc<App>, session: i64, number: i64, cancel: &Arc<AtomicBool>,
             narrator.borrow().notice(kind, text);
         }
     };
-    let mut recover = |secs: f64, _: usize, _: usize, _: &str| pause(cancel, secs);
+    let mut recover = |secs: f64, _: usize, _: usize, _: &str| pause_or_wake(cancel, secs);
     let mut observer = |ev: AgentEvent<'_>| narrator.borrow_mut().on(ev);
     let mut agent = Agent::new(&s, &key, &store, &client, session, &mut approve, &mut on_event);
     agent.cancel_flag = Some(Arc::clone(cancel));

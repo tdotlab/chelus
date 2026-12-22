@@ -4,7 +4,7 @@
 //! for a slow network read. The caller's thread does all the parsing.
 
 use std::io::{self, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -34,15 +34,37 @@ pub fn stopped() -> ProviderError {
     ProviderError::permanent("cancelled by the owner").of(ErrorKind::Stopped)
 }
 
+/// How often the device, or the app on it, came back. Connections and waits from before are void.
+static WAKES: AtomicUsize = AtomicUsize::new(0);
+
+pub fn wakes() -> usize {
+    WAKES.load(Ordering::Relaxed)
+}
+
+/// The app is in front again, or the network changed: drop old connections and try again now.
+pub fn wake() {
+    WAKES.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Sleep that a stop cuts short. Returns false when it was stopped.
 pub fn pause(cancel: &AtomicBool, secs: f64) -> bool {
+    wait(cancel, secs, &|| false)
+}
+
+/// Like `pause`, for a lost connection: `wake` ends it early, and the try goes ahead.
+pub fn pause_or_wake(cancel: &AtomicBool, secs: f64) -> bool {
+    let before = wakes();
+    wait(cancel, secs, &|| wakes() != before)
+}
+
+fn wait(cancel: &AtomicBool, secs: f64, enough: &dyn Fn() -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 86_400.0));
     loop {
         if cancel.load(Ordering::Relaxed) {
             return false;
         }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if left.is_zero() || enough() {
             return true;
         }
         std::thread::sleep(left.min(STOP_CHECK));

@@ -218,6 +218,129 @@ public class LinkTest {
         assertEquals("gone", last().problem.type);
     }
 
+    private void waiting(String turn, String type) {
+        chelus.line(Chelus.json("event", "turn.waiting", "turn", turn, "attempt", 1, "of", 3, "retry_at", 0,
+                "error", Chelus.json("type", type, "message", "No luck.")).toString());
+        clock.run(1);
+    }
+
+    @Test
+    public void aConnectionThatComesRightBackIsNotMentioned() {
+        send("Write me something long");
+        clock.run(100);
+        String turn = chelus.open.turn;
+        waiting(turn, "offline");
+        for (Conversation.Item it : chelus.open.items) assertNull(it.problem);
+        assertFalse(chelus.reaching());
+        assertTrue(chelus.working());
+        // The reply goes on, so what was kept quiet stays that way.
+        clock.run(20000);
+        for (Conversation.Item it : chelus.open.items) assertNull(it.problem);
+    }
+
+    @Test
+    public void aConnectionThatStaysAwayIsMentionedAfterAMoment() {
+        waiting(chelus.open.id + ".9", "offline");
+        assertFalse(chelus.reaching());
+        clock.run(Chelus.HUSH_MS);
+        assertTrue(chelus.reaching());
+        assertTrue(last().waiting);
+        assertEquals(1, chelus.open.items.size());
+    }
+
+    @Test
+    public void aSecondLostConnectionAndAnyOtherTroubleShowAtOnce() {
+        waiting(chelus.open.id + ".8", "offline");
+        waiting(chelus.open.id + ".8", "offline");
+        assertTrue(chelus.reaching());
+        assertEquals(1, chelus.open.items.size());
+        waiting(chelus.open.id + ".9", "rate_limited");
+        assertEquals(2, chelus.open.items.size());
+        clock.run(20000);
+        assertEquals("nothing is said twice", 2, chelus.open.items.size());
+    }
+
+    @Test
+    public void anIdleChelusThatWasEndedComesBackWithoutAWord() {
+        send("Hi");
+        clock.run(20000);
+        int items = chelus.open.items.size();
+        long id = chelus.open.id;
+        chelus.front(false);
+        chelus.closed("Chelus stopped (137).");
+        clock.run(10);
+        assertTrue(chelus.lost);
+        assertEquals("nothing is started where nobody looks", items, chelus.open.items.size());
+        chelus.front(true);
+        assertEquals("the conversation stays on screen", items, chelus.open.items.size());
+        clock.run(100);
+        assertTrue(chelus.connected);
+        assertEquals(id, chelus.open.id);
+        assertEquals(items, chelus.open.items.size());
+        for (Conversation.Item it : chelus.open.items) assertNull(it.problem);
+    }
+
+    @Test
+    public void inFrontItComesBackByItselfButNotForever() {
+        chelus.front(true);
+        chelus.closed("Chelus stopped.");
+        clock.run(200);
+        assertTrue(chelus.connected);
+        chelus.closed("Chelus stopped.");
+        clock.run(200);
+        assertTrue(chelus.lost);
+        clock.run(Chelus.REVIVE_MS);
+        chelus.front(true);
+        clock.run(200);
+        assertTrue(chelus.connected);
+        chelus.closed("Chelus stopped.");
+        clock.run(200);
+        assertTrue(chelus.connected);
+    }
+
+    @Test
+    public void theConversationThatWasOpenIsOpenAgain() {
+        List<Chelus.Row> rows = new ArrayList<>();
+        chelus.chats("", rows::addAll);
+        clock.run(100);
+        long other = rows.get(rows.size() - 1).id;
+        assertTrue(other != chelus.open.id);
+        chelus.openChat(other);
+        clock.run(100);
+        chelus.closed("Chelus stopped.");
+        clock.run(10);
+        chelus.front(true);
+        clock.run(100);
+        assertEquals(other, chelus.open.id);
+        assertFalse(chelus.open.items.isEmpty());
+    }
+
+    @Test
+    public void aMessageTypedTooEarlyGoesOutWhenChelusIsUp() {
+        chelus.closed("Chelus stopped.");
+        clock.run(10);
+        send("Hi");
+        assertTrue(chelus.holdsMessage());
+        assertEquals("Hi", last().text);
+        clock.run(20000);
+        assertFalse(chelus.holdsMessage());
+        int mine = 0;
+        for (Conversation.Item it : chelus.open.items) if (it.kind == Conversation.Kind.YOU && it.text.equals("Hi")) mine++;
+        assertEquals(1, mine);
+        assertEquals(Conversation.Kind.CHELUS, last().kind);
+    }
+
+    @Test
+    public void whoeverWaitsForAnAnswerHearsAboutARestart() {
+        StringBuilder said = new StringBuilder();
+        chelus.call("model.list", new JSONObject(), (r, p) -> said.append(p.type));
+        chelus.restart(true);
+        assertEquals("gone", said.toString());
+        clock.run(100);
+        assertTrue(chelus.connected);
+        assertFalse(chelus.lost);
+    }
+
     @Test
     public void junkAndUnknownEventsAreIgnored() throws Exception {
         chelus.line("warning: something printed to the pipe");
@@ -254,7 +377,7 @@ public class LinkTest {
     @Test
     public void waitingToTryAgainShowsUntilSomethingElseHappens() {
         send("Lose the connection");
-        clock.run(3000);
+        clock.run(5000);
         assertTrue(last().waiting);
         assertNotNull(chelus.open.turn);
         clock.run(5000);

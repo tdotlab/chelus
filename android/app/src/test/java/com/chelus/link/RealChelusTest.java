@@ -286,19 +286,43 @@ public class RealChelusTest {
     }
 
     @Test
-    public void aLostProgramIsSaidAndStartedAgainWithTheHistory() {
+    public void aProgramThatEndedWhileIdleIsStartedAgainWithTheHistory() {
         connectModel();
         turn("please run it", "once");
         long session = chelus.open.id;
         // What closing from the other side looks like: the program ends without the app asking.
         chelus.call("quit", new JSONObject(), (r, p) -> {});
         loop.until("the loss", () -> chelus.lost);
-        assertEquals("gone", last().problem.type);
-        chelus.retry();
+        assertNull("nothing was lost, so nothing is said", last().problem);
+        chelus.front(true);
         loop.until("the restart", () -> chelus.connected && chelus.open.id == session && chelus.open.items.size() >= 3);
         assertTrue(chelus.model.ready);
         assertNull(chelus.open.turn);
         assertNotNull(chelus.open.items.get(0).text);
+        assertEquals("It works here.", last().text);
+    }
+
+    @Test
+    public void aTurnThatWasCutOffSaysSoAndCanBeSentAgain() {
+        connectModel();
+        long session = chelus.open.id;
+        chelus.send("please run it", Collections.emptyList());
+        loop.until("the turn", () -> chelus.open.turn != null && !chelus.open.turn.isEmpty());
+        // As if Android had ended the program at the worst moment.
+        link.stop();
+        chelus.closed("Chelus stopped (137).");
+        loop.until("the loss", () -> chelus.lost);
+        chelus.front(true);
+        loop.until("the restart", () -> chelus.connected && chelus.open.id == session
+                && (chelus.open.ask != null || last().problem != null));
+        // Depending on how far it got, the question is asked again or the message can be sent again.
+        if (chelus.open.ask == null) {
+            assertEquals("cut", last().problem.type);
+            chelus.retry();
+            loop.until("an approval", () -> chelus.open.ask != null);
+        }
+        chelus.answer(chelus.open.ask, "once");
+        loop.until("the end of the turn", () -> chelus.open.turn == null);
         assertEquals("It works here.", last().text);
     }
 

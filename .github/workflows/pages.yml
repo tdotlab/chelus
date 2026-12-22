@@ -6,13 +6,13 @@ on:
     paths:
       - 'website/**'
       - 'assets/chelus-header.svg'
-      - 'legacy/chelus/config.py'
+      - 'src/config.rs'
       - '.github/workflows/pages.yml'
   pull_request:
     paths:
       - 'website/**'
       - 'assets/chelus-header.svg'
-      - 'legacy/chelus/config.py'
+      - 'src/config.rs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 

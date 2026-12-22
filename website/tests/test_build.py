@@ -46,7 +46,7 @@ class BuildTests(unittest.TestCase):
 
     def check_links(self, base):
         target = self.build_at(base)
-        expected = ['', 'start', 'guide', 'guide/telegram', 'guide/memory-and-skills', 'guide/notes',
+        expected = ['', 'start', 'guide', 'guide/kindle', 'guide/android-app', 'guide/telegram', 'guide/memory-and-skills', 'guide/notes',
                     'guide/tools-and-approvals', 'guide/scheduling', 'reference']
         for route in expected:
             self.assertTrue((target / route / 'index.html').is_file(), route)
@@ -69,14 +69,25 @@ class BuildTests(unittest.TestCase):
                 if url.fragment:
                     self.assertIn(url.fragment, docs[dest].ids, (source, link))
 
-    def test_no_unreleased_version_or_offline_claim(self):
+    def test_home_states_what_is_and_is_not_proven(self):
         target = self.build_at('/chelus/')
         home = (target / 'index.html').read_text(encoding='utf-8')
-        self.assertIn('Inference via DeepSeek', home)
-        self.assertIn('guide/notes/', home)
+        self.assertIn('Every forgotten', home)
+        self.assertIn('id="devices"', home)
+        self.assertIn('guide/kindle/', home)
+        self.assertIn('not yet confirmed on a phone', home)
+        self.assertIn('Emulated only', home)
         self.assertIn('Illustrative', home)
         self.assertNotIn('1.0 is here', home)
         self.assertNotIn('runs offline', home.lower())
+
+    def test_no_page_tells_people_to_install_the_python_edition(self):
+        target = self.build_at('/chelus/')
+        for page in target.rglob('*.html'):
+            text = page.read_text(encoding='utf-8')
+            self.assertNotIn('chelus/chelus.sh', text, page)
+            self.assertNotIn('pkg install python', text, page)
+            self.assertNotIn('ClankClub', text, page)
 
     def test_prefix_is_normalized(self):
         target = self.build_at('chelus')
@@ -99,7 +110,7 @@ class BuildTests(unittest.TestCase):
         reference = (target / 'reference/index.html').read_text(encoding='utf-8')
         self.assertIn('deepseek-flash', reference)
         self.assertIn('shell_timeout', reference)
-        self.assertIn('120.0', reference)
+        self.assertIn('<code>shell_timeout</code></td><td><code>120.0</code>', reference)
         self.assertIn('memory_char_limit', reference)
         self.assertIn('2200', reference)
         self.assertIn('workdir', reference)
@@ -120,8 +131,8 @@ class BuildTests(unittest.TestCase):
             parent = Path(temp)
             root = parent / 'website'
             (root / 'assets').mkdir(parents=True)
-            (parent / 'chelus').mkdir()
-            config = parent / 'chelus/config.py'
+            (parent / 'src').mkdir()
+            config = parent / 'src/config.rs'
             config.write_text('first')
             first = source_signature(root)
             config.write_text('second version')

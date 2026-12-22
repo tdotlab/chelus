@@ -1,13 +1,37 @@
-<section class="hero" aria-labelledby="hero-heading">
+<section class="hero section-wrap" aria-labelledby="hero-heading">
   <div class="hero-copy">
-    <p class="eyebrow">OPEN SOURCE AI AGENT FOR TERMUX</p>
-    <h1 id="hero-heading">Small<br>footprint.<br>Real agency.</h1>
-    <p class="hero-intro">A persistent AI agent with tools,<br class="desktop-break"> memory, notes and skills. Built to<br class="desktop-break"> do more with less.</p>
-    <div class="hero-actions"><a class="button" href="{{base}}start/">Get started <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="26" height="26"></a><a class="text-link" href="https://github.com/ClankClub/chelus">View source</a></div>
+    <p class="eyebrow">A SMALL, OPEN SOURCE AI AGENT</p>
+    <h1 id="hero-heading">One agent.<br>Every forgotten<br>device you own.</h1>
+    <p class="hero-intro">Chelus is a single native binary with tools, memory, notes and skills. It runs on the phone in the drawer, the e-reader by the bed, and hardware that was never meant to host an agent.</p>
+    <div class="hero-actions"><a class="button" href="{{base}}start/">Get started <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="26" height="26"></a><a class="text-link" href="#devices">See where it runs</a></div>
   </div>
-  <figure class="hero-image"><img src="{{base}}assets/phone-front.webp" alt="Illustrative photograph of a compact black Android phone running a Chelus terminal, resting against sunlit limestone" width="1000" height="1300" fetchpriority="high"><figcaption>Illustrative imagery</figcaption></figure>
+  <figure class="ereader">
+    <div class="ereader-screen" role="img" aria-label="Drawing of an e-reader screen: Chelus is asked what 17 times 24 plus 6 is, and answers 414">
+      <p class="ereader-head">chelus 0.9.0 · gpt-6-luna</p>
+      <p><b>you&gt;</b> What is 17 × 24 + 6?</p>
+      <p><b>chelus</b> 414</p>
+      <p><b>you&gt;</b> <span class="cursor"></span></p>
+    </div>
+    <figcaption>A drawing. The sum is the one a real Kindle answered.</figcaption>
+  </figure>
 </section>
-<div class="facts" aria-label="At a glance"><span>PYTHON STANDARD LIBRARY</span><span>TERMINAL + TELEGRAM</span><span>MIT LICENSED</span></div>
+<div class="facts" aria-label="At a glance"><span>ABOUT 5 MB ON ARM</span><span>ABOUT 5 MB OF RAM</span><span>NO RUNTIME TO INSTALL</span><span>MIT LICENSED</span></div>
+<section id="devices" class="devices section-wrap" aria-labelledby="devices-heading">
+  <p class="eyebrow">WHERE IT RUNS</p>
+  <h2 id="devices-heading">Proven, device by device.</h2>
+  <p class="section-intro">“Running” means it happened on the real thing. The rest says what it is.</p>
+  <ul class="shelf">
+    <li><span class="state state-live">Running</span><h3>Jailbroken Kindle</h3><p>10th-generation Kindle Basic. The ordinary ARMv7 binary, signed in to ChatGPT, answering on the device. Reboots, tools and Telegram are untested there.</p><a href="{{base}}guide/kindle/">Kindle guide</a></li>
+    <li><span class="state state-live">Running</span><h3>Galaxy S25</h3><p>The Rust binary in Termux, on 64-bit Android.</p><a href="{{base}}start/">Termux setup</a></li>
+    <li><span class="state state-young">Young</span><h3>Android app</h3><p>Chat, avatar and a real terminal in one APK, for 64-bit and 32-bit ARM. Tested on a PC; not yet confirmed on a phone with the real agent inside.</p><a href="{{base}}guide/android-app/">About the app</a></li>
+    <li><span class="state state-python">Python edition</span><h3>Galaxy A10e &amp; iPad</h3><p>Where Chelus began: 32-bit Termux, and iSH on iOS. The frozen standard-library edition has run on both.</p><a href="https://github.com/tdotlab/chelus/blob/main/legacy/README.md">Chelus Legacy</a></li>
+    <li><span class="state state-emulated">Emulated only</span><h3>Pi Zero &amp; ARM boards</h3><p>Static ARMv6, ARMv7 and ARM64 builds run under QEMU. Real boards are waiting for someone to try them.</p><a href="https://github.com/tdotlab/chelus/blob/main/docs/temp/2026-12-20-qemu-footprint-report.md">Footprint report</a></li>
+  </ul>
+</section>
+<section class="hardware-section section-wrap" aria-labelledby="small-heading">
+  <figure><img src="{{base}}assets/phone-back.webp" alt="Illustrative photograph of a scratched black Android handset lying on warm limestone" width="1200" height="800" loading="lazy"><figcaption>Illustrative photograph</figcaption></figure>
+  <div><p class="eyebrow">WHY IT FITS</p><h2 id="small-heading">Small enough<br>to be ignored.</h2><p>No Node, no Python, no container, no async runtime. SQLite and TLS certificates are inside the binary, so copying one file is the whole install on a device that can’t compile.</p><p>In a chat at rest it holds about 5 MB of memory. A turn with three tool calls peaked at 5.5 MB in testing on x86_64 with a stand-in model.</p><p class="inference-note">The agent is on your device.<br>The model is ChatGPT, DeepSeek or any<br>OpenAI-compatible API you choose.</p><a class="text-link" href="{{base}}reference/#platform">Platforms &amp; limits <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="19" height="19"></a></div>
+</section>
 <section class="memory-section section-wrap" aria-labelledby="memory-heading">
   <p class="eyebrow">YOUR WORK, YOUR CONTEXT</p>
   <h2 id="memory-heading">Pick up where you left off.</h2>
@@ -23,9 +47,8 @@
   </div>
   <a class="text-link" href="{{base}}guide/notes/">How notes work <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="19" height="19"></a>
 </section>
-<section class="hardware-section section-wrap" aria-labelledby="hardware-heading">
-  <figure><img src="{{base}}assets/phone-back.webp" alt="Illustrative photograph of a modest black Android handset on warm limestone" width="1200" height="800" loading="lazy"><figcaption>Illustrative device photography</figcaption></figure>
-  <div><p class="eyebrow">REAL-WORLD HARDWARE</p><h2 id="hardware-heading">Built on a<br>Galaxy A10e.</h2><p>Chelus’s agent runtime, tools, conversations, memory, and skills run on the phone. The core uses Python’s standard library, with no pip dependencies.</p><p>A 32-bit Termux environment is the demonstrated platform. With Termux:Boot it comes back on its own after a reboot. The small footprint is a constraint we build around, not a limit on useful work.</p><p class="inference-note">Agent on your device.<br>Inference via DeepSeek or another OpenAI-compatible API.</p><a class="text-link" href="{{base}}reference/#platform">Requirements &amp; boundaries <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="19" height="19"></a></div>
+<section class="capabilities section-wrap" aria-labelledby="capabilities-heading"><p class="eyebrow">SMALL CORE. USEFUL REACH.</p><h2 id="capabilities-heading">Tools for the work.<br>Control over the actions.</h2><div class="capability-rows"><a href="{{base}}guide/tools-and-approvals/"><span class="row-number">01</span><h3>Work with files and the shell</h3><p>Search a project, edit a file, run a command. Changes wait for your approval.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a><a href="{{base}}guide/memory-and-skills/"><span class="row-number">02</span><h3>Keep what you learn</h3><p>Memory for essentials, linked notes for everything else, and skills you can read and undo.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a><a href="{{base}}guide/telegram/"><span class="row-number">03</span><h3>Reach it from Telegram</h3><p>Talk to a device across the house from a private chat. No open ports.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a><a href="{{base}}guide/scheduling/"><span class="row-number">04</span><h3>Come back later</h3><p>Scheduled prompts and scripts report to Telegram, without a model call when a script will do.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a></div></section>
+<section class="closing section-wrap">
+  <div><p class="eyebrow">FIND SOMETHING IN A DRAWER</p><h2>Give it<br>a second job.</h2><p>Bring a device with a shell and a model account.</p><a class="button" href="{{base}}start/">Get started <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="26" height="26"></a><a class="closing-guide" href="{{base}}guide/">Explore the guide</a></div>
+  <figure><img src="{{base}}assets/phone-front.webp" alt="Illustrative photograph of a black Android phone showing a Chelus prompt, resting against sunlit limestone" width="1000" height="1300" loading="lazy"><figcaption>Illustrative imagery</figcaption></figure>
 </section>
-<section class="capabilities section-wrap" aria-labelledby="capabilities-heading"><p class="eyebrow">SMALL CORE. USEFUL REACH.</p><h2 id="capabilities-heading">Tools for the work.<br>Control over the actions.</h2><div class="capability-rows"><a href="{{base}}guide/tools-and-approvals/"><span class="row-number">01</span><h3>Work with files and tools</h3><p>Search a project, edit a file, run a command. Review risky actions before they run.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a><a href="{{base}}guide/notes/"><span class="row-number">02</span><h3>Keep what you learn</h3><p>Memory for the essentials, linked Markdown notes for everything else, and skills for procedures you can read and undo.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a><a href="{{base}}guide/telegram/"><span class="row-number">03</span><h3>Continue in Telegram</h3><p>Talk to the agent on your phone from a private chat. No open inbound ports required.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a><a href="{{base}}guide/scheduling/"><span class="row-number">04</span><h3>Come back later</h3><p>Scheduled prompts and scripts report to Telegram, with no model call when a script will do.</p><img src="{{base}}assets/icons/arrow-right.svg" alt="" width="23" height="23"></a></div></section>
-<section class="closing section-wrap"><p class="eyebrow">MAKE IT YOURS</p><h2>A useful little<br>place to start.</h2><p>Bring Termux, Python, and an API key.<br>We’ll walk you through the rest.</p><a class="button" href="{{base}}start/">Get started <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="26" height="26"></a><a class="closing-guide" href="{{base}}guide/">Explore the guide</a></section>

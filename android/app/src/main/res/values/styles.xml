@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="night">#0F0F0F</color>
+    <color name="day">#F4F4F4</color>
+    <color name="maroon">#560D17</color>
+    <color name="on_maroon">#F5F5F5</color>
+
+    <style name="Night" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:colorAccent">#ECECEC</item>
+        <item name="android:colorControlHighlight">#22FFFFFF</item>
+        <item name="android:textColorHighlight">#66747474</item>
+    </style>
+
+    <style name="Day" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/day</item>
+        <item name="android:statusBarColor">@color/day</item>
+        <item name="android:navigationBarColor">@color/day</item>
+        <item name="android:colorAccent">@color/maroon</item>
+        <item name="android:colorControlHighlight">#1A000000</item>
+        <item name="android:textColorHighlight">#559C9C9C</item>
+    </style>
+</resources>

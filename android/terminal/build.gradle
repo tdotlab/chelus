@@ -1,0 +1,42 @@
+// Termux's terminal engine and its view, as one library. See README.md in this folder.
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.termux.view'
+    compileSdk 36
+    ndkVersion '27.3.13750724'
+
+    defaultConfig {
+        minSdk 26
+        externalNativeBuild {
+            ndkBuild {
+                cFlags '-std=c11', '-Wall', '-Wextra', '-Werror', '-Os'
+                abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        ndkBuild {
+            path 'src/main/jni/Android.mk'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        // Someone else's code, kept as it came. The app module is where our own rules apply.
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    // Notes for the compiler only. Nothing of it ends up in the app.
+    compileOnly 'androidx.annotation:annotation:1.9.0'
+}

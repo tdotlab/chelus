@@ -1,0 +1,19 @@
+#!/data/data/com.chelus/files/usr/bin/bash
+# Runs once, after the app has unpacked the base: each package's own setup step, which dpkg would
+# have run. The app unpacks beside the real folder and moves it into place first, so these scripts
+# see the paths they expect.
+cd / || exit 1
+failed=0
+info=/data/data/com.chelus/files/usr/var/lib/dpkg/info
+export DPKG_MAINTSCRIPT_NAME=postinst DPKG_MAINTSCRIPT_PACKAGE_REFCOUNT=1 DPKG_ROOT=
+export DPKG_ADMINDIR=/data/data/com.chelus/files/usr/var/lib/dpkg
+for script in "$info"/*.postinst; do
+	[ -f "$script" ] || continue
+	name=${script##*/}
+	chmod u+x "$script"
+	DPKG_MAINTSCRIPT_PACKAGE="${name%.postinst}" "$script" configure || {
+		echo "setup of ${name%.postinst} failed"
+		failed=1
+	}
+done
+exit $failed

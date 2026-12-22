@@ -106,7 +106,7 @@ PAGES = {
 <h2 id="skills">Workflows as skills</h2>
 <p>A skill is a readable <code>SKILL.md</code> procedure, optionally with reference files or scripts. Teach one from instructions, files or what you just did:</p>
 ''' + code('/learn how we prepare a release checklist', 'chat') + r'''
-<p>Saving a skill asks for approval by default. Four starter skills are built into the binary and installed on first run: recovering from blocked pages, citing sources, searching arXiv and systematic debugging. Ones you edit or delete stay that way.</p>
+<p>Saving a skill asks for approval by default. Sixteen starter skills are built into the binary and installed on first run, from finding out what a device can do and keeping programs running to taking notes, searching the web and systematic debugging. Ones you edit or delete stay that way.</p>
 <h2 id="manage">Inspect, approve, undo</h2>
 ''' + code('chelus skills\nchelus skills pending\nchelus skills view NAME\nchelus skills history NAME\nchelus skills undo NAME\nchelus skills pin NAME\nchelus skills install-starters   # put starters back') + r'''
 <p>Pinned skills are left alone by automatic curation, which archives unused skills that background review created.</p>

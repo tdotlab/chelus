@@ -33,7 +33,7 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 
 ### Supporting directories
 - `legacy/`: frozen Python 3.11+ stdlib-only Chelus Legacy (`legacy/chelus/`, `legacy/tests/`, `legacy/scripts/`, `legacy/chelus.sh`). Run tests from inside `legacy/`.
-- `skills/`: 4 starter skills (embedded into the Rust binary via `include_str!` and referenced by `legacy/`).
+- `skills/`: the 16 starter skills, embedded into the Rust binary (list them in `STARTER_FILES`, `src/manage.rs`). What a starter must be, and why each is there: [docs/SKILLS_AUDIT.md](docs/SKILLS_AUDIT.md).
 - `scripts/`: Rust `termux-boot-chelus.sh` and optional `chelus-telemetry.sh`.
 - `website/`: product site and guides (GitHub Pages, deployed from `main`); run `python3 -m unittest discover -s website/tests`.
 - `bench/`: Docker test bench and simulator (currently drives `legacy/chelus`).

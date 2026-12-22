@@ -47,8 +47,8 @@ API answers in Atom XML, which `web_fetch` returns as text; pick out the fields 
 - `arxiv.org/abs/<id>` always shows the latest version; quote the `vN` you read, because a
   later version can change the content.
 - A summary that says "withdrawn" or "retracted" means don't present it as a valid result.
-- Semantic Scholar (citation counts) refuses anonymous calls from this phone's address
-  with 429; don't promise citation counts without a key.
+- Semantic Scholar (citation counts) often refuses calls without a key
+  (429); don't promise citation counts without a key.
 - arXiv preprints aren't peer reviewed; say so when it matters.
 
 ## Verification

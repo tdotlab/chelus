@@ -133,7 +133,7 @@ In chat: `/status`, `/model`, `/reasoning`, `/new`, `/skills`, `/pending`, `/und
 
 ### What's inside
 
-22 built-in tools: files (list, read, write, edit, search), shell with background jobs, battery (Termux only), web fetch and search, persistent memory, full-text search of past conversations, a linked Markdown notes folder that Obsidian and similar apps can open, skills, and scheduling. Four starter skills are compiled in and installed on first run. Full matrix: [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
+22 built-in tools: files (list, read, write, edit, search), shell with background jobs, battery (Termux only), web fetch and search, persistent memory, full-text search of past conversations, a linked Markdown notes folder that Obsidian and similar apps can open, skills, and scheduling. Sixteen starter skills are compiled in and installed on first run. Full matrix: [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
 Email, cloud storage, deploy tools and the like are not built in. Save their keys with `chelus env set NAME VALUE` and drive them through the shell tool.
 

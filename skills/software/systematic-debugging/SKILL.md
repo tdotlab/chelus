@@ -9,7 +9,7 @@ author: Chelus
 
 Find the cause before changing anything. Guess-and-patch costs the owner an approval tap
 per guess and often breaks something else. This covers scripts, commands, configs and
-code on the phone; it doesn't replace asking the owner when the goal itself is unclear.
+code on this device; it doesn't replace asking the owner when the goal itself is unclear.
 
 ## When to Use
 
@@ -24,7 +24,7 @@ code on the phone; it doesn't replace asking the owner when the goal itself is u
    exact failure and would pass once it's fixed. If you can't make it fail, gather more
    facts (logs, `--version`, config) instead of guessing.
 3. **Check what changed.** Recent edits, an upgraded package (`pkg list-installed`, `pip
-   show`), a moved file, a changed setting, a full disk, a new Android restriction.
+   show`), a moved file, a changed setting, a full disk, a system update.
 4. **Trace the bad value back.** Where does it first go wrong? Follow it upstream with
    `search_files` and fix it where it starts, not where it shows.
 5. **Compare with something that works.** A similar script, the last good version, the
@@ -40,9 +40,9 @@ code on the phone; it doesn't replace asking the owner when the goal itself is u
 - After three failed fixes, stop and tell the owner: the approach is probably wrong, and a
   fourth patch hides that.
 - Don't bundle fixes; with two changes at once you can't tell which one worked.
-- A command that fails with "not found" or "permission denied" on Termux is usually a
-  missing package, a path outside `$PREFIX`, or Android storage permission; check those
-  before rewriting code.
+- "Not found" and "permission denied" are usually a missing package, a wrong path or a file
+  that isn't marked executable. On Android, add paths outside `$PREFIX` and storage
+  permission to the list. Check those before rewriting code.
 - Remove temporary debug output when done; mark each such line with a unique tag such as
   `DEBUG-x1` so one `search_files` finds them all.
 - If you don't understand something, say so and ask; a confident wrong cause wastes more

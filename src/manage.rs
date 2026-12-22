@@ -19,24 +19,56 @@ use crate::store::Store;
 use crate::term;
 use crate::tools::jobs;
 
-const STARTER_SKILLS: &[(&str, &str)] = &[
-    (
-        "research/arxiv",
-        include_str!("../skills/research/arxiv/SKILL.md"),
-    ),
-    (
-        "research/grounded-citations",
-        include_str!("../skills/research/grounded-citations/SKILL.md"),
-    ),
-    (
-        "software/systematic-debugging",
-        include_str!("../skills/software/systematic-debugging/SKILL.md"),
-    ),
-    (
-        "web/blocked-page-recovery",
-        include_str!("../skills/web/blocked-page-recovery/SKILL.md"),
-    ),
+macro_rules! shipped {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_str!(concat!("../skills/", $path)))),*]
+    };
+}
+
+/// The skills every full install starts with, file by file. A skill's `SKILL.md` comes after
+/// its other files, so one that was only half written is not taken for finished.
+const STARTER_FILES: &[(&str, &str)] = shipped![
+    "chelus/chelus-guide/references/commands.md",
+    "chelus/chelus-guide/references/skills.md",
+    "chelus/chelus-guide/SKILL.md",
+    "chelus/scheduled-jobs/SKILL.md",
+    "device/device-check/references/android.md",
+    "device/device-check/references/small-linux.md",
+    "device/device-check/SKILL.md",
+    "device/free-up-space/SKILL.md",
+    "device/install-software/SKILL.md",
+    "device/keep-it-running/SKILL.md",
+    "knowledge/long-documents/SKILL.md",
+    "knowledge/notes/SKILL.md",
+    "research/arxiv/SKILL.md",
+    "research/grounded-citations/SKILL.md",
+    "security/secret-scrub/SKILL.md",
+    "software/systematic-debugging/SKILL.md",
+    "software/write-a-script/SKILL.md",
+    "web/blocked-page-recovery/SKILL.md",
+    "web/call-an-api/references/agentmail.md",
+    "web/call-an-api/references/vercel.md",
+    "web/call-an-api/SKILL.md",
+    "web/web-search/references/github.md",
+    "web/web-search/SKILL.md",
 ];
+
+/// What the marker meant while it only said "1".
+const FIRST_STARTERS: [&str; 4] = [
+    "research/arxiv",
+    "research/grounded-citations",
+    "software/systematic-debugging",
+    "web/blocked-page-recovery",
+];
+
+/// The starter skills by folder, `category/name`.
+fn starters() -> impl Iterator<Item = &'static str> {
+    STARTER_FILES.iter().filter_map(|(path, _)| path.strip_suffix("/SKILL.md"))
+}
+
+fn short_name(rel: &str) -> &str {
+    rel.rsplit('/').next().unwrap_or(rel)
+}
 
 fn prompt_yes_no(tty: bool, label: &str, default: bool) -> Result<bool, ConfigError> {
     let hint = if default { "Y/n" } else { "y/N" };
@@ -804,52 +836,66 @@ pub fn setup_env(s: &Settings) -> Result<(), ConfigError> {
 
 const STARTER_SKILLS_MARKER: &str = ".starters_seeded";
 
-/// Path to the one-time starter-skills marker in `data_dir`.
-/// Kept outside `skills/` so deleting individual starters or the entire `skills/`
-/// folder never causes automatic re-seeding to resurrect them.
+/// The list of starter skills this install was given, one a line. It lives outside `skills/`, so
+/// a starter the owner deleted, or the whole folder, never comes back by itself.
 pub fn starter_skills_marker(s: &Settings) -> PathBuf {
     s.data_dir.join(STARTER_SKILLS_MARKER)
 }
 
-pub fn starter_skills_seeded(s: &Settings) -> bool {
-    starter_skills_marker(s).exists()
+fn starters_given(s: &Settings) -> Vec<String> {
+    let text = fs::read_to_string(starter_skills_marker(s)).unwrap_or_default();
+    let mut given: Vec<String> = text.lines().map(str::trim).filter(|l| l.contains('/')).map(str::to_string).collect();
+    if given.is_empty() && !text.trim().is_empty() {
+        given = FIRST_STARTERS.map(str::to_string).to_vec();
+    }
+    given
 }
 
-pub fn install_starter_skills(s: &Settings) -> Result<(Vec<String>, Vec<String>), ConfigError> {
-    let dest_root = skills::root(s);
-    fs::create_dir_all(&dest_root)
-        .map_err(|e| ConfigError(format!("could not create {}: {e}", dest_root.display())))?;
-    let mut installed = Vec::new();
-    let mut skipped = Vec::new();
-    for &(rel, body) in STARTER_SKILLS {
-        let dir = dest_root.join(rel);
-        let file = dir.join("SKILL.md");
-        if file.exists() {
+fn write_starters(s: &Settings, wanted: &[&str]) -> Result<(Vec<String>, Vec<String>), ConfigError> {
+    let root = skills::root(s);
+    let failed = |what: &Path, e: &dyn std::fmt::Display| ConfigError(format!("could not write {}: {e}", what.display()));
+    fs::create_dir_all(&root).map_err(|e| failed(&root, &e))?;
+    // A skill of the same name counts wherever it is: two would leave the model guessing.
+    let have: Vec<String> = skills::discover(&root).into_iter().map(|k| k.name).collect();
+    let (mut installed, mut skipped) = (Vec::new(), Vec::new());
+    for rel in wanted {
+        if root.join(rel).join("SKILL.md").exists() || have.iter().any(|h| h == short_name(rel)) {
             skipped.push(rel.to_string());
             continue;
         }
-        fs::create_dir_all(&dir)
-            .map_err(|e| ConfigError(format!("could not create {}: {e}", dir.display())))?;
-        atomic_write_str(&file, body, 0o644, false)
-            .map_err(|e| ConfigError(format!("could not write {}: {e}", file.display())))?;
+        for (path, body) in STARTER_FILES.iter().filter(|(p, _)| p.strip_prefix(rel).is_some_and(|r| r.starts_with('/'))) {
+            let file = root.join(path);
+            if let Some(dir) = file.parent() {
+                fs::create_dir_all(dir).map_err(|e| failed(dir, &e))?;
+            }
+            atomic_write_str(&file, body, 0o644, false).map_err(|e| failed(&file, &e))?;
+        }
         installed.push(rel.to_string());
     }
+    let mut given = starters_given(s);
+    given.extend(wanted.iter().filter(|w| !given.iter().any(|g| g == *w)).map(|w| w.to_string()).collect::<Vec<_>>());
     let marker = starter_skills_marker(s);
-    if !marker.exists() {
-        atomic_write_str(&marker, "1\n", 0o644, false)
-            .map_err(|e| ConfigError(format!("could not write {}: {e}", marker.display())))?;
-    }
+    atomic_write_str(&marker, &(given.join("\n") + "\n"), 0o644, false).map_err(|e| failed(&marker, &e))?;
     Ok((installed, skipped))
 }
 
-/// Seed starter skills once for non-local profiles. Never overwrites existing files
-/// and never re-runs once `<data_dir>/.starters_seeded` exists.
+/// Installs every starter that isn't there, also ones the owner deleted: they asked for it.
+pub fn install_starter_skills(s: &Settings) -> Result<(Vec<String>, Vec<String>), ConfigError> {
+    write_starters(s, &starters().collect::<Vec<_>>())
+}
+
+/// Installs the starters this install was never given: all of them at first, and after an update
+/// the new ones. Never overwrites a file. The local profile has no skills, so it gets none.
 pub fn seed_starter_skills(s: &Settings) -> Result<Vec<String>, ConfigError> {
-    if s.is_local() || starter_skills_seeded(s) {
+    if s.is_local() {
         return Ok(Vec::new());
     }
-    let (installed, _) = install_starter_skills(s)?;
-    Ok(installed)
+    let given = starters_given(s);
+    let new: Vec<&str> = starters().filter(|n| !given.iter().any(|g| g == n)).collect();
+    if new.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(write_starters(s, &new)?.0)
 }
 
 /// Best-effort one-time seeding for setup/runtime entry points.
@@ -1100,13 +1146,7 @@ pub fn render_status(s: &Settings) -> String {
     };
     let installed_names: std::collections::HashSet<&str> =
         installed_skills.iter().map(|k| k.name.as_str()).collect();
-    let missing_starters = STARTER_SKILLS
-        .iter()
-        .filter(|(rel, _)| {
-            let short = rel.rsplit('/').next().unwrap_or(rel);
-            !installed_names.contains(short)
-        })
-        .count();
+    let missing_starters = starters().filter(|rel| !installed_names.contains(short_name(rel))).count();
     let starter_hint = if missing_starters > 0 {
         format!("; {missing_starters} starter(s) available via 'chelus skills install-starters'")
     } else {
@@ -1293,21 +1333,21 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let s = test_settings(tmp.path());
         let (inst, skip) = install_starter_skills(&s).unwrap();
-        assert_eq!(inst.len(), 4);
+        assert_eq!(inst.len(), starters().count());
         assert!(skip.is_empty());
-        assert!(starter_skills_seeded(&s));
+        assert!(starter_skills_marker(&s).exists());
         let first_file = skills::root(&s).join(&inst[0]).join("SKILL.md");
         fs::write(&first_file, "custom edit\n").unwrap();
         let (inst2, skip2) = install_starter_skills(&s).unwrap();
         assert!(inst2.is_empty());
-        assert_eq!(skip2.len(), 4);
+        assert_eq!(skip2.len(), inst.len());
         assert_eq!(fs::read_to_string(&first_file).unwrap(), "custom edit\n");
 
         // Manual install-starters ignores the marker to restore a deleted starter.
         fs::remove_dir_all(skills::root(&s).join(&inst[1])).unwrap();
         let (inst3, skip3) = install_starter_skills(&s).unwrap();
         assert_eq!(inst3, vec![inst[1].clone()]);
-        assert_eq!(skip3.len(), 3);
+        assert_eq!(skip3.len(), inst.len() - 1);
         assert_eq!(fs::read_to_string(&first_file).unwrap(), "custom edit\n");
     }
 
@@ -1316,9 +1356,9 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let s = test_settings(tmp.path());
         let first = seed_starter_skills(&s).unwrap();
-        assert_eq!(first.len(), STARTER_SKILLS.len());
-        assert!(starter_skills_seeded(&s));
-        assert_eq!(skills::discover(&skills::root(&s)).len(), STARTER_SKILLS.len());
+        assert_eq!(first.len(), starters().count());
+        assert!(starter_skills_marker(&s).exists());
+        assert_eq!(skills::discover(&skills::root(&s)).len(), starters().count());
 
         // Second run is a no-op.
         let second = seed_starter_skills(&s).unwrap();
@@ -1337,6 +1377,69 @@ mod tests {
     }
 
     #[test]
+    fn an_update_brings_only_the_starters_that_are_new() {
+        let tmp = TempDir::new().unwrap();
+        let s = test_settings(tmp.path());
+        let root = skills::root(&s);
+        // An older install: its marker says "1", the owner deleted one of the four starters and
+        // has a skill of their own that shares its name with a newer starter.
+        for rel in &FIRST_STARTERS[1..] {
+            fs::create_dir_all(root.join(rel)).unwrap();
+            fs::write(root.join(rel).join("SKILL.md"), "mine\n").unwrap();
+        }
+        let own = "---\nname: web-search\ndescription: Use when searching.\n---\nMine.\n";
+        fs::create_dir_all(root.join("phone/web-search")).unwrap();
+        fs::write(root.join("phone/web-search/SKILL.md"), own).unwrap();
+        fs::write(starter_skills_marker(&s), "1\n").unwrap();
+
+        let new = seed_starter_skills(&s).unwrap();
+        assert_eq!(new.len(), starters().count() - FIRST_STARTERS.len() - 1);
+        assert!(!root.join("research/arxiv").exists(), "deleted, so it stays deleted");
+        assert_eq!(fs::read_to_string(root.join(FIRST_STARTERS[1]).join("SKILL.md")).unwrap(), "mine\n");
+        assert!(!root.join("web/web-search").exists(), "one skill of that name is enough");
+        assert!(root.join("device/device-check/references/android.md").exists());
+        assert!(seed_starter_skills(&s).unwrap().is_empty());
+        fs::remove_dir_all(root.join("knowledge/notes")).unwrap();
+        assert!(seed_starter_skills(&s).unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_starter_is_a_sound_skill() {
+        let tmp = TempDir::new().unwrap();
+        let s = test_settings(tmp.path());
+        install_starter_skills(&s).unwrap();
+        let found = skills::discover(&skills::root(&s));
+        assert_eq!(found.len(), starters().count());
+        let mut names = std::collections::HashSet::new();
+        for k in &found {
+            assert!(names.insert(k.name.clone()), "{} twice", k.name);
+            assert!(k.description.starts_with("Use when "), "{}", k.name);
+            assert_eq!(k.dir.file_name().unwrap().to_str(), Some(k.name.as_str()));
+            let text = fs::read_to_string(k.dir.join("SKILL.md")).unwrap();
+            let (_, _, body) = skills::validate_skill_md(&text, true).unwrap_or_else(|e| panic!("{}: {e}", k.name));
+            assert_eq!(skills::guard::lint(&k.description, &body), [], "{}", k.name);
+            for part in ["## Procedure", "## Pitfalls", "## Verification"] {
+                assert!(body.contains(part), "{} has no {part}", k.name);
+            }
+        }
+        for (path, body) in STARTER_FILES {
+            assert!(skills::guard::scan(body).is_empty(), "{path}: {:?}", skills::guard::scan(body));
+            assert!(body.is_ascii(), "{path} has odd characters");
+            // SKILL.md must lead to its other files, and only to files that ship.
+            if let Some((skill, reference)) = path.split_once("/references/") {
+                let main = STARTER_FILES.iter().find(|(p, _)| *p == format!("{skill}/SKILL.md")).unwrap();
+                assert!(main.1.contains(&format!("references/{reference}")), "{path} is never mentioned");
+            }
+            for named in body.split("`references/").skip(1).filter_map(|r| r.split('`').next()) {
+                let own = path.rsplit_once("/SKILL.md").map(|(dir, _)| format!("{dir}/references/{named}"));
+                if let Some(own) = own {
+                    assert!(STARTER_FILES.iter().any(|(p, _)| *p == own), "{path} names {named}, which doesn't ship");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn seed_starter_skills_preserves_custom_edits() {
         let tmp = TempDir::new().unwrap();
         let s = test_settings(tmp.path());
@@ -1346,9 +1449,9 @@ mod tests {
         fs::write(&custom_file, "custom edit\n").unwrap();
 
         let installed = seed_starter_skills(&s).unwrap();
-        assert_eq!(installed.len(), STARTER_SKILLS.len() - 1);
+        assert_eq!(installed.len(), starters().count() - 1);
         assert!(!installed.iter().any(|k| k == "research/arxiv"));
-        assert!(starter_skills_seeded(&s));
+        assert!(starter_skills_marker(&s).exists());
         assert_eq!(fs::read_to_string(&custom_file).unwrap(), "custom edit\n");
 
         assert!(seed_starter_skills(&s).unwrap().is_empty());
@@ -1361,13 +1464,13 @@ mod tests {
         let mut s = test_settings(tmp.path());
         s.profile = "local".to_string();
         assert!(seed_starter_skills(&s).unwrap().is_empty());
-        assert!(!starter_skills_seeded(&s));
+        assert!(!starter_skills_marker(&s).exists());
         assert!(!skills::root(&s).exists());
 
         // Switching to the full profile later seeds starters once.
         s.profile = "full".to_string();
-        assert_eq!(seed_starter_skills(&s).unwrap().len(), STARTER_SKILLS.len());
-        assert!(starter_skills_seeded(&s));
+        assert_eq!(seed_starter_skills(&s).unwrap().len(), starters().count());
+        assert!(starter_skills_marker(&s).exists());
     }
 
     #[test]
@@ -1377,7 +1480,7 @@ mod tests {
         // Place a regular file where data_dir should be so creating skills/ fails even as root.
         fs::write(&s.data_dir, "not a directory").unwrap();
         assert!(seed_starter_skills(&s).is_err());
-        assert!(!starter_skills_seeded(&s));
+        assert!(!starter_skills_marker(&s).exists());
     }
 
     #[test]

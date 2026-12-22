@@ -12,7 +12,7 @@ It idles at about 5 MB of resident memory as a single stripped native Rust binar
 | **Pure-Rust TLS (`rustls` via `ureq`)** | Zero OpenSSL dynamic-library mismatch across distros or Termux upgrades. |
 | **Bundled SQLite + FTS5 (`rusqlite`)** | One local database handles conversations, tool grants, cron state, and full-text search with zero external services. |
 | **Size-focused release profile** | `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `panic = "abort"`. |
-| **Embedded starter skills** | The 4 starter `SKILL.md` files are compiled directly into the binary with `include_str!`. |
+| **Embedded starter skills** | The 16 starter skills and their reference files are compiled into the binary with `include_str!`. `<data_dir>/.starters_seeded` lists the ones this install was offered, so an update brings only new ones. |
 | **Shared on-disk contract** | Rust Chelus and [Chelus Legacy (`legacy/`)](../legacy/README.md) read and write the same config, memory, notes, skills, and SQLite layout. |
 
 ## 2. High-level runtime flow

@@ -87,10 +87,11 @@ fn the_first_hello_brings_the_starter_skills_once() {
     };
     let mut c = phone.hello();
     let first = names(&mut c);
-    assert_eq!(first.len(), 4);
+    assert!(first.len() > 10);
+    assert!(first.iter().any(|n| n == "notes") && first.iter().any(|n| n == "chelus-guide"));
     c.ok("skill.delete", json!({ "name": first[0] }));
     drop(c);
-    assert_eq!(names(&mut phone.hello()).len(), 3, "a deleted starter stays deleted");
+    assert_eq!(names(&mut phone.hello()), first[1..], "a deleted starter stays deleted");
 }
 
 #[test]

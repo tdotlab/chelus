@@ -6,6 +6,10 @@ on:
   push:
     paths:
       - 'android/**'
+      - 'src/**'
+      - 'skills/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -19,7 +23,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A throwaway key for test builds. It lives only in this cache, so one build can install over
@@ -43,6 +47,13 @@ jobs:
           echo "CHELUS_KEYSTORE=$key" >> "$GITHUB_ENV"
           echo "CHELUS_BUILD=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Build Chelus
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          android/base/build-chelus.sh arm64 arm32 x64
+          # One for this machine, so the app's tests can talk to the real thing.
+          cargo build --locked
+          echo "CHELUS_BIN=$PWD/target/debug/chelus" >> "$GITHUB_ENV"
       - name: Make the Linux base
         working-directory: android
         run: |

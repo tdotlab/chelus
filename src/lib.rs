@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod app;
 pub mod approval;
 pub mod cli;
 pub mod codex_auth;
@@ -23,6 +24,7 @@ pub mod skills;
 pub mod spill;
 pub mod stats;
 pub mod store;
+pub mod stream;
 pub mod telegram;
 pub mod term;
 pub mod tools;

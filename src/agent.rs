@@ -13,10 +13,11 @@ use crate::guardrails::{canonical_args, Guard};
 use crate::memory;
 use crate::notes;
 use crate::personas::{DEFAULT_PERSONA, LOCAL_PERSONA};
-use crate::provider::{jittered_backoff, ProviderClient, ProviderError, LONG_WAIT_S};
+use crate::provider::{jittered_backoff, ErrorKind, ProviderClient, ProviderError, LONG_WAIT_S};
 use crate::repetition::is_repetition_dominated;
 use crate::skills;
 use crate::spill;
+use crate::stream::{stopped, Delta, Live};
 use crate::store::{history_chars, now_secs, recent_window, Store, LEASE_TTL_S};
 use crate::tools::{self, ToolCtx};
 
@@ -38,6 +39,9 @@ const CEILING_NO_TEXT: &str = "The model hit its output length limit on every co
 const EMPTY_SUMMARY: &str = "I reached the step limit and couldn't generate a summary.";
 const CRASH_RESULT: &str = "no result recorded: Chelus stopped in the middle of this turn, so this call may or may not have run. Check before relying on it.";
 const MAY_HAVE_RUN: &str = ". Some actions may already have run; check their effects before resending";
+
+/// Set once when Chelus runs inside its Android app.
+pub static IN_APP: AtomicBool = AtomicBool::new(false);
 
 pub fn load_persona(s: &Settings) -> String {
     let path = if s.is_local() {
@@ -104,9 +108,14 @@ pub fn system_prompt(
         .filter(|n| tools::find_spec(n).is_some_and(|sp| sp.risky))
         .collect();
     let arch = std::env::consts::ARCH;
+    let place = if IN_APP.load(Ordering::Relaxed) {
+        "live in the Chelus app on an Android phone, on a small Linux base where pkg and apt work"
+    } else {
+        "run inside Termux on a small Android phone"
+    };
     let mut prompt = format!(
         "{}\n\n## Where you are\n\
-         You run inside Termux on a small Android phone ({arch}, Chelus Rust {}). \
+         You {place} ({arch}, Chelus Rust {}). \
          Your tools act on this phone. Working directory: {}. \
          Each user message ends with the local time it was sent.\n\
          The owner must approve {} before they run; a denial is final for that call, so don't retry it. \
@@ -286,15 +295,79 @@ pub fn dispatch_tool(s: &Settings, name: &str, args: &Value, ctx: &mut ToolCtx<'
         "cron" => crate::cron::tool::handle(s, args, ctx),
         _ => Err(tools::ToolError(format!("no tool named '{name}'"))),
     };
+    if name == "run_shell" {
+        return shell_result(res);
+    }
     match res {
         Ok(out) => {
-            let failed = (name == "run_shell"
-                && !out.starts_with("exit code 0")
-                && !out.starts_with("started background job"))
-                || out.starts_with("denied:");
+            let failed = out.starts_with("denied:");
             (out, failed)
         }
         Err(e) => (format!("error: {}", e.0), true),
+    }
+}
+
+fn shell_result(res: Result<String, tools::ToolError>) -> (String, bool) {
+    match res {
+        Ok(out) => {
+            let failed = !out.starts_with("exit code 0") && !out.starts_with("started background job");
+            (out, failed)
+        }
+        Err(e) => (format!("error: {}", e.0), true),
+    }
+}
+
+/// What a turn is doing, for a front end that shows it live. Steps and parts count from 1 within
+/// the turn.
+pub enum AgentEvent<'a> {
+    Text { part: usize, text: &'a str },
+    Thinking { part: usize, text: &'a str },
+    /// The text of this part is starting over.
+    Reset { part: usize },
+    PartEnd { part: usize, last: bool },
+    /// The model asked for this; it may still need a yes.
+    Proposed { step: usize, tool: &'a str, args: &'a Value },
+    /// It is running now.
+    StepStart { step: usize, tool: &'a str, args: &'a Value },
+    StepOutput { step: usize, text: &'a str },
+    StepEnd { step: usize, tool: &'a str, out: &'a str, failed: bool, seconds: f64 },
+    /// The model can't be reached; trying again after `secs`.
+    Waiting { attempt: usize, of: usize, secs: f64, error: &'a ProviderError },
+}
+
+/// Joins characters that were cut in half between two reads.
+#[derive(Default)]
+pub(crate) struct Utf8Joiner {
+    rest: Vec<u8>,
+}
+
+impl Utf8Joiner {
+    pub(crate) fn feed(&mut self, bytes: &[u8]) -> String {
+        self.rest.extend_from_slice(bytes);
+        let mut out = String::new();
+        loop {
+            match std::str::from_utf8(&self.rest) {
+                Ok(s) => {
+                    out.push_str(s);
+                    self.rest.clear();
+                    return out;
+                }
+                Err(e) => {
+                    let good = e.valid_up_to();
+                    out.push_str(&String::from_utf8_lossy(&self.rest[..good]));
+                    match e.error_len() {
+                        Some(n) => {
+                            out.push('\u{fffd}');
+                            self.rest.drain(..good + n);
+                        }
+                        None => {
+                            self.rest.drain(..good);
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -308,6 +381,10 @@ pub struct Agent<'a> {
     pub on_event: &'a mut dyn FnMut(&str, &str),
     pub autorecover: Option<&'a mut dyn FnMut(f64, usize, usize, &str) -> bool>,
     pub cancel_flag: Option<Arc<AtomicBool>>,
+    /// Set together with `cancel_flag` to stream the turn and stop it at any moment.
+    pub observer: Option<&'a mut dyn FnMut(AgentEvent<'_>)>,
+    /// Tokens this turn used: in, out, and how many of the first came from the cache.
+    pub tokens: (i64, i64, i64),
     pub hard_stop: bool,
     pub guest: bool,
     pub actor: String,
@@ -332,6 +409,9 @@ pub struct Agent<'a> {
     compacted: bool,
     image_data_url: Option<String>,
     image_api_content: Option<String>,
+    part: usize,
+    step: usize,
+    unsaid: String,
 }
 
 impl<'a> Agent<'a> {
@@ -356,6 +436,8 @@ impl<'a> Agent<'a> {
             on_event,
             autorecover: None,
             cancel_flag: None,
+            observer: None,
+            tokens: (0, 0, 0),
             hard_stop: false,
             guest: false,
             actor: "foreground".to_string(),
@@ -380,6 +462,9 @@ impl<'a> Agent<'a> {
             compacted: false,
             image_data_url: None,
             image_api_content: None,
+            part: 0,
+            step: 0,
+            unsaid: String::new(),
         }
     }
 
@@ -401,15 +486,14 @@ impl<'a> Agent<'a> {
             .is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
-    pub fn run_turn(
-        &mut self,
-        user_text: &str,
-        api_text: Option<&str>,
-        step_limit: Option<usize>,
-        image_data_url: Option<String>,
-    ) -> Result<String, ProviderError> {
+    fn observe(&mut self, ev: AgentEvent<'_>) {
+        if let Some(o) = self.observer.as_mut() {
+            o(ev);
+        }
+    }
+
+    fn begin(&mut self, step_limit: Option<usize>) -> Result<String, ProviderError> {
         self.refresh_tools();
-        let mut user_msg = stamp_user_message(user_text, api_text);
         self.tools_ok.clear();
         self.tools_started.clear();
         self.turn_no = None;
@@ -421,6 +505,10 @@ impl<'a> Agent<'a> {
         self.note_changes.clear();
         self.image_data_url = None;
         self.image_api_content = None;
+        self.tokens = (0, 0, 0);
+        self.part = 0;
+        self.step = 0;
+        self.unsaid.clear();
         self.step_limit = step_limit
             .unwrap_or(0)
             .max(self.s.max_iterations.max(1) as usize);
@@ -428,8 +516,80 @@ impl<'a> Agent<'a> {
         let holder = format!("pid={}:{:06x}", std::process::id(), rand::random::<u32>() & 0xffffff);
         self.store
             .acquire_lease(self.session_id, &holder, LEASE_TTL_S)
-            .map_err(|e| ProviderError::permanent(e.0))?;
+            .map_err(|e| ProviderError::permanent(e.0).of(ErrorKind::Busy))?;
         self.lease = Some(holder.clone());
+        Ok(holder)
+    }
+
+    fn finish(
+        &mut self,
+        result: Result<String, ProviderError>,
+        turn: &mut Vec<Value>,
+        user_msg: &Value,
+        holder: &str,
+    ) -> Result<String, ProviderError> {
+        if let Err(ref e) = result {
+            let why = if self.is_cancelled() {
+                "cancelled by the owner (Ctrl-C)".to_string()
+            } else {
+                format!("failed: {}", e.message)
+            };
+            self.close_turn(turn, user_msg, &why);
+        }
+        self.image_data_url = None;
+        self.image_api_content = None;
+        self.lease = None;
+        self.store.release_lease(self.session_id, holder);
+        result
+    }
+
+    /// Picks up a turn that ended while a step still waited for the owner: runs the calls that
+    /// have no result yet, then carries on. Errors if the conversation has moved on since.
+    pub fn resume_turn(&mut self) -> Result<String, ProviderError> {
+        let holder = self.begin(None)?;
+        let rows = self.store.messages(self.session_id).unwrap_or_default();
+        let start = rows
+            .iter()
+            .rposition(|m| m.get("role").and_then(Value::as_str) == Some("user"));
+        let waiting = start.map(|i| unanswered_calls(&rows[i..])).unwrap_or_default();
+        let last_role = rows.last().and_then(|m| m.get("role")).and_then(Value::as_str);
+        let open = matches!(last_role, Some("tool"))
+            || rows.last().is_some_and(|m| m.get("tool_calls").is_some());
+        let (Some(start), false, true) = (start, waiting.is_empty(), open) else {
+            self.lease = None;
+            self.store.release_lease(self.session_id, &holder);
+            return Err(ProviderError::permanent("that turn is already over"));
+        };
+        let history = rows[..start].to_vec();
+        let mut turn = rows[start..].to_vec();
+        let mut user_msg = turn[0].clone();
+        self.turn_no = Some(self.store.last_turn(self.session_id).unwrap_or(0));
+        self.step = turn
+            .iter()
+            .filter_map(|m| m.get("tool_calls").and_then(Value::as_array))
+            .map(Vec::len)
+            .sum::<usize>()
+            - waiting.len();
+        let result = (|| {
+            self.prepare_prompt(&mut user_msg, false);
+            turn[0] = user_msg.clone();
+            let reply = self.run_loop(&history, &mut turn, waiting)?;
+            self.check_review_due();
+            self.check_memory_review_due();
+            Ok(reply)
+        })();
+        self.finish(result, &mut turn, &user_msg, &holder)
+    }
+
+    pub fn run_turn(
+        &mut self,
+        user_text: &str,
+        api_text: Option<&str>,
+        step_limit: Option<usize>,
+        image_data_url: Option<String>,
+    ) -> Result<String, ProviderError> {
+        let mut user_msg = stamp_user_message(user_text, api_text);
+        let holder = self.begin(step_limit)?;
 
         let mut turn: Vec<Value> = Vec::new();
         let result = (|| -> Result<String, ProviderError> {
@@ -450,25 +610,13 @@ impl<'a> Agent<'a> {
             }
             self.turn_no = Some(self.store.last_turn(self.session_id).unwrap_or(0) + 1);
             self.add_row(&mut turn, user_msg.clone());
-            let reply = self.run_loop(&hist, &mut turn)?;
+            let reply = self.run_loop(&hist, &mut turn, Vec::new())?;
             self.check_review_due();
             self.check_memory_review_due();
             Ok(reply)
         })();
 
-        if let Err(ref e) = result {
-            let why = if self.is_cancelled() {
-                "cancelled by the owner (Ctrl-C)".to_string()
-            } else {
-                format!("failed: {}", e.message)
-            };
-            self.close_turn(&mut turn, &user_msg, &why);
-        }
-        self.image_data_url = None;
-        self.image_api_content = None;
-        self.lease = None;
-        self.store.release_lease(self.session_id, &holder);
-        result
+        self.finish(result, &mut turn, &user_msg, &holder)
     }
 
     fn add_row(&mut self, turn: &mut Vec<Value>, row: Value) {
@@ -507,6 +655,11 @@ impl<'a> Agent<'a> {
             ));
         }
         note.push(']');
+        // Keep what the owner already saw of a reply that was being written.
+        let unsaid = std::mem::take(&mut self.unsaid);
+        if !unsaid.trim().is_empty() {
+            note = format!("{}\n\n{note}", unsaid.trim_end());
+        }
         self.add_row(turn, json!({ "role": "assistant", "content": note }));
     }
 
@@ -693,18 +846,7 @@ impl<'a> Agent<'a> {
 
     fn summarize(&mut self, prompt: &str) -> Result<String, ProviderError> {
         let msgs = [json!({ "role": "user", "content": prompt })];
-        let on_event = &mut self.on_event;
-        let msg = self.client.chat(
-            self.s,
-            self.api_key,
-            &msgs,
-            &[],
-            Some(self.s.max_tokens_limit),
-            &mut |attempt, max_r, wait, err| {
-                let kind = if wait >= LONG_WAIT_S { "wait" } else { "retry" };
-                on_event(kind, &format!("attempt {attempt}/{max_r} failed: {err}; retrying in {wait:.0}s"));
-            },
-        )?;
+        let msg = self.request(&msgs, &[], Some(self.s.max_tokens_limit), false)?;
         if let Some(u) = msg.get("_usage") {
             if u.is_object() {
                 self.log_usage(u);
@@ -780,9 +922,64 @@ impl<'a> Agent<'a> {
         }
     }
 
-    fn run_loop(&mut self, history: &[Value], turn: &mut Vec<Value>) -> Result<String, ProviderError> {
+    /// One model call. With `show`, a front end that watches gets the reply as it is written.
+    fn request(
+        &mut self,
+        msgs: &[Value],
+        schemas: &[Value],
+        max_tokens: Option<i64>,
+        show: bool,
+    ) -> Result<Value, ProviderError> {
+        let on_event = &mut self.on_event;
+        let mut on_retry = |attempt: usize, max_r: usize, wait: f64, err: &str| {
+            let kind = if wait >= LONG_WAIT_S { "wait" } else { "retry" };
+            on_event(kind, &format!("attempt {attempt}/{max_r} failed: {err}; retrying in {wait:.0}s"));
+        };
+        let (Some(observer), Some(cancel)) = (self.observer.as_mut(), self.cancel_flag.clone()) else {
+            return self.client.chat(self.s, self.api_key, msgs, schemas, max_tokens, &mut on_retry);
+        };
+        let observer = std::cell::RefCell::new(observer);
+        let part = self.part;
+        let unsaid = &mut self.unsaid;
+        let mut on_delta = |d: Delta<'_>| {
+            if !show {
+                return;
+            }
+            let ev = match d {
+                Delta::Text(text) => {
+                    unsaid.push_str(text);
+                    AgentEvent::Text { part, text }
+                }
+                Delta::Thinking(text) => AgentEvent::Thinking { part, text },
+                Delta::Reset => {
+                    // A stop keeps what was said; a new try starts clean.
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    unsaid.clear();
+                    AgentEvent::Reset { part }
+                }
+            };
+            (observer.borrow_mut())(ev);
+        };
+        let mut on_wait = |attempt: usize, of: usize, secs: f64, error: &ProviderError| {
+            (observer.borrow_mut())(AgentEvent::Waiting { attempt, of, secs, error });
+        };
+        let mut live = Live { cancel: &cancel, on_delta: &mut on_delta, on_wait: &mut on_wait };
+        self.client.chat_with(self.s, self.api_key, msgs, schemas, max_tokens, &mut on_retry, Some(&mut live))
+    }
+
+    fn run_loop(
+        &mut self,
+        history: &[Value],
+        turn: &mut Vec<Value>,
+        waiting: Vec<Value>,
+    ) -> Result<String, ProviderError> {
         let schemas = tools::schemas(&self.tool_names, self.s.is_local());
         let mut guard = Guard::new(self.hard_stop);
+        if !waiting.is_empty() {
+            self.answer_calls(waiting, history, turn, &mut guard);
+        }
         let mut parts: Vec<String> = Vec::new();
         let mut cap: Option<i64> = None;
         let mut trunc_retries = 0usize;
@@ -791,7 +988,7 @@ impl<'a> Agent<'a> {
 
         for _ in 0..self.step_limit {
             if self.is_cancelled() {
-                return Err(ProviderError::permanent("cancelled by the owner"));
+                return Err(stopped());
             }
             let mut combined = Vec::with_capacity(history.len() + turn.len());
             combined.extend_from_slice(history);
@@ -808,6 +1005,9 @@ impl<'a> Agent<'a> {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
+            self.unsaid.clear();
+            let part = self.part;
+            self.observe(AgentEvent::PartEnd { part, last: calls.is_empty() && finish != "length" });
 
             if !calls.is_empty() && finish == "length" {
                 let bigger = self.boosted_cap(trunc_retries + 1);
@@ -901,6 +1101,9 @@ impl<'a> Agent<'a> {
             return Ok(joined);
         }
 
+        if self.observer.is_some() && self.is_cancelled() {
+            return Err(stopped());
+        }
         Ok(self.grace_call(history, turn, &schemas))
     }
 
@@ -979,28 +1182,15 @@ impl<'a> Agent<'a> {
         payload_msgs.push(json!({ "role": "system", "content": self.system }));
         payload_msgs.extend(win);
 
+        self.part += 1;
         loop {
             if let Some(ref holder) = self.lease {
                 let _ = self.store.renew_lease(self.session_id, holder, LEASE_TTL_S);
             }
             if self.is_cancelled() {
-                return Err(ProviderError::permanent("cancelled by the owner"));
+                return Err(stopped());
             }
-            let on_event = &mut self.on_event;
-            let res = self.client.chat(
-                self.s,
-                self.api_key,
-                &payload_msgs,
-                schemas,
-                max_tokens,
-                &mut |attempt, max_r, wait, err| {
-                    let kind = if wait >= LONG_WAIT_S { "wait" } else { "retry" };
-                    on_event(
-                        kind,
-                        &format!("attempt {attempt}/{max_r} failed: {err}; retrying in {wait:.0}s"),
-                    );
-                },
-            );
+            let res = self.request(&payload_msgs, schemas, max_tokens, true);
             match res {
                 Ok(mut msg) => {
                     if let Some(ref holder) = self.lease {
@@ -1022,7 +1212,8 @@ impl<'a> Agent<'a> {
                         return Err(ProviderError::permanent(format!(
                             "{}; automatic recovery gave up after {total} cycles",
                             e.message
-                        )));
+                        ))
+                        .of(e.kind));
                     }
                     self.recoveries += 1;
                     let wait = match e.retry_after {
@@ -1036,6 +1227,8 @@ impl<'a> Agent<'a> {
                             self.recoveries
                         ),
                     );
+                    let attempt = self.recoveries;
+                    self.observe(AgentEvent::Waiting { attempt, of: total, secs: wait, error: &e });
                     let keep_going = (self.autorecover.as_mut().unwrap())(
                         wait,
                         self.recoveries,
@@ -1066,6 +1259,9 @@ impl<'a> Agent<'a> {
         let prompt = usage.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
         let comp = usage.get("completion_tokens").and_then(Value::as_i64).unwrap_or(0);
         let hit = usage.get("prompt_cache_hit_tokens").and_then(Value::as_i64);
+        self.tokens.0 += prompt;
+        self.tokens.1 += comp;
+        self.tokens.2 += hit.unwrap_or(0);
         let line = match hit {
             Some(h) => format!("{prompt} in ({h} cached), {comp} out"),
             None => format!("{prompt} in, {comp} out"),
@@ -1090,9 +1286,25 @@ impl<'a> Agent<'a> {
             o.insert("tool_calls".to_string(), Value::Array(calls.clone()));
         }
         self.add_row(turn, msg);
-        let mut skill_managed_ok = false;
+        let skill_managed_ok = self.answer_calls(calls, history, turn, guard);
+        (guard.halt.clone(), skill_managed_ok)
+    }
 
+    /// Runs tool calls in order and records each result. Returns whether a skill was changed.
+    fn answer_calls(
+        &mut self,
+        calls: Vec<Value>,
+        history: &[Value],
+        turn: &mut Vec<Value>,
+        guard: &mut Guard,
+    ) -> bool {
+        let mut skill_managed_ok = false;
         for call in calls {
+            self.step += 1;
+            if self.observer.is_some() && self.is_cancelled() {
+                // The turn ends at the next check, which records the calls that never ran.
+                break;
+            }
             if guard.halt.is_some() {
                 self.add_row(
                     turn,
@@ -1109,7 +1321,7 @@ impl<'a> Agent<'a> {
                 let _ = self.store.renew_lease(self.session_id, holder, LEASE_TTL_S);
             }
         }
-        (guard.halt.clone(), skill_managed_ok)
+        skill_managed_ok
     }
 
     fn run_single_tool(
@@ -1270,6 +1482,8 @@ impl<'a> Agent<'a> {
         };
         let req = tools::describe_call(name, &args, self.s, reusable);
         let summary = req.summary.clone();
+        let step = self.step;
+        self.observe(AgentEvent::Proposed { step, tool: name, args: &args });
 
         if spec.risky {
             let choice = if reusable && self.store.tool_granted(&key, self.session_id) {
@@ -1303,7 +1517,21 @@ impl<'a> Agent<'a> {
 
         (self.on_event)("tool", &summary);
         self.tools_started.push(name.to_string());
-        let (out, failed) = {
+        self.observe(AgentEvent::StepStart { step, tool: name, args: &args });
+        let began = std::time::Instant::now();
+        let (out, failed) = if let (true, Some(observer), Some(cancel)) =
+            (name == "run_shell", self.observer.as_mut(), self.cancel_flag.clone())
+        {
+            let mut joiner = Utf8Joiner::default();
+            let mut on_output = |bytes: &[u8]| {
+                let text = joiner.feed(bytes);
+                if !text.is_empty() {
+                    observer(AgentEvent::StepOutput { step, text: &text });
+                }
+            };
+            let mut watch = tools::Watch { cancel: &cancel, on_output: &mut on_output };
+            shell_result(tools::run_shell(self.s, &args, self.guest, Some(&mut watch)))
+        } else {
             let mut ctx = ToolCtx {
                 store: self.store,
                 session_id: self.session_id,
@@ -1324,6 +1552,8 @@ impl<'a> Agent<'a> {
         if !out.starts_with("denied:") {
             self.tools_ok.push(name.to_string());
         }
+        let seconds = began.elapsed().as_secs_f64();
+        self.observe(AgentEvent::StepEnd { step, tool: name, out: &out, failed, seconds });
         let first: String = out
             .lines()
             .next()

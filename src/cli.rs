@@ -54,6 +54,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// The Android app's side door: JSON lines on stdin and stdout (docs/APP_PROTOCOL.md)
+    #[command(hide = true)]
+    App,
     /// Interactive chat (default; resumes the latest conversation)
     Chat {
         #[arg(long, conflicts_with = "session")]
@@ -878,6 +881,7 @@ fn cmd_cron(
                 client: &client,
                 deliver: None,
                 log: Box::new(|l| eprintln!("{l}")),
+                watch: None,
             };
             let res = cron::run_now(&mut runner, &rest[0])?;
             if res.text.is_empty() {
@@ -904,6 +908,10 @@ fn cmd_cron(
 
 pub fn run() -> i32 {
     let cli = Cli::parse();
+    if matches!(cli.command, Some(Commands::App)) {
+        // Before anything is read: the app may start this to unpack its Linux base first.
+        return crate::app::run();
+    }
     let is_setup = matches!(cli.command, Some(Commands::Setup { .. }));
     let s = match load_settings() {
         Ok(s) => s,
@@ -919,6 +927,7 @@ pub fn run() -> i32 {
     load_env_file(&s.config_dir);
 
     let res = match cli.command.unwrap_or(Commands::Chat { new: false, session: None }) {
+        Commands::App => Ok(crate::app::run()),
         Commands::Chat { new, session } => cmd_chat(&s, new, session),
         Commands::Ask { new, session, allow_risky, text } => {
             cmd_ask(&s, new, session, allow_risky, text)

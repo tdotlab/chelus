@@ -6,6 +6,7 @@ use rand::Rng;
 use serde_json::{json, Value};
 
 use crate::config::Settings;
+use crate::stream::{self, Delta, Live};
 
 pub const RETRY_AFTER_CAP_S: f64 = 600.0;
 pub const BACKOFF_BASE_S: f64 = 2.0;
@@ -13,12 +14,29 @@ pub const BACKOFF_MAX_S: f64 = 60.0;
 pub const LONG_WAIT_S: f64 = 60.0;
 pub const RESPONSE_MAX_BYTES: usize = 2 * 1024 * 1024;
 
+/// What went wrong, for callers that choose a screen or a next step by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    Offline,
+    Timeout,
+    SignedOut,
+    KeyRejected,
+    NoCredit,
+    RateLimited,
+    ProviderDown,
+    ProviderRefused,
+    Busy,
+    Stopped,
+    Internal,
+}
+
 #[derive(Debug, Clone)]
 pub struct ProviderError {
     pub message: String,
     pub retryable: bool,
     pub transient: bool,
     pub retry_after: Option<f64>,
+    pub kind: ErrorKind,
 }
 
 impl std::fmt::Display for ProviderError {
@@ -36,7 +54,13 @@ impl ProviderError {
             retryable: false,
             transient: false,
             retry_after: None,
+            kind: ErrorKind::Internal,
         }
+    }
+
+    pub fn of(mut self, kind: ErrorKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     pub fn retryable(msg: impl Into<String>, transient: bool, retry_after: Option<f64>) -> Self {
@@ -45,6 +69,7 @@ impl ProviderError {
             retryable: true,
             transient,
             retry_after,
+            kind: ErrorKind::ProviderDown,
         }
     }
 }
@@ -187,10 +212,30 @@ impl ProviderClient {
         max_tokens: Option<i64>,
         on_retry: &mut dyn FnMut(usize, usize, f64, &str),
     ) -> Result<Value, ProviderError> {
+        self.chat_with(s, api_key, messages, tools, max_tokens, on_retry, None)
+    }
+
+    /// Like `chat`; with `live`, the reply is handed out while it is written and a stop takes
+    /// effect at once, also during a wait between tries.
+    #[allow(clippy::too_many_arguments)]
+    pub fn chat_with(
+        &self,
+        s: &Settings,
+        api_key: &str,
+        messages: &[Value],
+        tools: &[Value],
+        max_tokens: Option<i64>,
+        on_retry: &mut dyn FnMut(usize, usize, f64, &str),
+        mut live: Option<&mut Live<'_>>,
+    ) -> Result<Value, ProviderError> {
         let max_retries = s.api_max_retries.max(0) as usize;
         let mut attempt = 0usize;
         loop {
-            match self.chat_once(s, api_key, messages, tools, max_tokens) {
+            let res = match live.as_deref_mut() {
+                Some(l) => self.chat_live(s, api_key, messages, tools, max_tokens, l),
+                None => self.chat_once(s, api_key, messages, tools, max_tokens),
+            };
+            match res {
                 Ok(msg) => return Ok(msg),
                 Err(e) => {
                     if !e.retryable || attempt >= max_retries {
@@ -200,6 +245,7 @@ impl ProviderClient {
                                 retryable: e.retryable,
                                 transient: e.transient,
                                 retry_after: e.retry_after,
+                                kind: e.kind,
                             });
                         }
                         return Err(e);
@@ -210,10 +256,54 @@ impl ProviderClient {
                         None => jittered_backoff(attempt, BACKOFF_BASE_S, BACKOFF_MAX_S, 0.5),
                     };
                     on_retry(attempt, max_retries, wait, &e.message);
-                    std::thread::sleep(Duration::from_secs_f64(wait.max(0.0)));
+                    match live.as_deref_mut() {
+                        Some(l) => {
+                            (l.on_wait)(attempt, max_retries, wait, &e);
+                            if !stream::pause(l.cancel, wait) {
+                                return Err(stream::stopped());
+                            }
+                        }
+                        None => std::thread::sleep(Duration::from_secs_f64(wait.max(0.0))),
+                    }
                 }
             }
         }
+    }
+
+    fn chat_live(
+        &self,
+        s: &Settings,
+        api_key: &str,
+        messages: &[Value],
+        tools: &[Value],
+        max_tokens: Option<i64>,
+        live: &mut Live<'_>,
+    ) -> Result<Value, ProviderError> {
+        let mut started = false;
+        let agent = self.agent.clone();
+        let res = {
+            let on_delta = &mut *live.on_delta;
+            let mut watch = |d: Delta<'_>| {
+                started = true;
+                on_delta(d);
+            };
+            let mut inner = Live { cancel: live.cancel, on_delta: &mut watch, on_wait: &mut *live.on_wait };
+            if s.is_codex() {
+                let body = encode(&build_codex_payload(s, messages, tools))?;
+                let s = s.clone();
+                stream::codex(move || codex_open(&agent, &s, &body, true), &mut inner)
+            } else {
+                let mut payload = build_payload(s, messages, tools, max_tokens);
+                payload["stream"] = Value::Bool(true);
+                payload["stream_options"] = json!({ "include_usage": true });
+                let (base, key) = (s.base_url.clone(), api_key.to_string());
+                stream::chat_completions(move || open_stream(&agent, &base, &key, payload), &mut inner)
+            }
+        };
+        if res.is_err() && started {
+            (live.on_delta)(Delta::Reset);
+        }
+        res
     }
 
     fn chat_once(
@@ -228,8 +318,7 @@ impl ProviderClient {
             return self.chat_once_codex(s, messages, tools);
         }
         let url = format!("{}/chat/completions", s.base_url.trim_end_matches('/'));
-        let body = serde_json::to_string(&build_payload(s, messages, tools, max_tokens))
-            .map_err(|e| ProviderError::permanent(format!("failed to encode request: {e}")))?;
+        let body = encode(&build_payload(s, messages, tools, max_tokens))?;
 
         let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
         let mut req = self
@@ -247,25 +336,72 @@ impl ProviderClient {
             Err(ureq::Error::Status(code, r)) => {
                 return Err(http_error(code, r));
             }
-            Err(ureq::Error::Transport(t)) => {
-                let msg = t.to_string();
-                let low = msg.to_ascii_lowercase();
-                if low.contains("certificate") || low.contains("tls") && low.contains("verify") {
-                    return Err(ProviderError::permanent(format!(
-                        "TLS certificate check failed for {}: {msg}. Check the phone's date and time.",
-                        s.base_url
-                    )));
-                }
-                return Err(ProviderError::retryable(
-                    format!("could not reach {}: {msg}", s.base_url),
-                    true,
-                    None,
-                ));
-            }
+            Err(ureq::Error::Transport(t)) => return Err(transport_error(&s.base_url, &t)),
         };
 
         let raw = read_until(resp.into_reader(), deadline, s.request_deadline)?;
         parse_and_validate_response(&raw)
+    }
+}
+
+fn encode(payload: &Value) -> Result<String, ProviderError> {
+    serde_json::to_string(payload)
+        .map_err(|e| ProviderError::permanent(format!("failed to encode request: {e}")))
+}
+
+pub(crate) fn transport_error(base_url: &str, t: &ureq::Transport) -> ProviderError {
+    let msg = t.to_string();
+    let low = msg.to_ascii_lowercase();
+    if low.contains("certificate") || (low.contains("tls") && low.contains("verify")) {
+        return ProviderError::permanent(format!(
+            "TLS certificate check failed for {base_url}: {msg}. Check the phone's date and time."
+        ))
+        .of(ErrorKind::Offline);
+    }
+    let connecting = matches!(t.kind(), ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed);
+    let kind = if low.contains("timed out") && !connecting {
+        ErrorKind::Timeout
+    } else {
+        ErrorKind::Offline
+    };
+    ProviderError::retryable(format!("could not reach {base_url}: {msg}"), true, None).of(kind)
+}
+
+/// Opens a streamed chat-completions request. A server that rejects `stream_options`, or streaming
+/// itself, is asked again without it.
+fn open_stream(
+    agent: &ureq::Agent,
+    base_url: &str,
+    api_key: &str,
+    mut payload: Value,
+) -> Result<ureq::Response, ProviderError> {
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    loop {
+        let mut req = agent
+            .post(&url)
+            .set("Content-Type", "application/json")
+            .set("Accept", "text/event-stream, application/json")
+            .set("Accept-Encoding", "identity");
+        if !api_key.is_empty() {
+            req = req.set("Authorization", &format!("Bearer {api_key}"));
+        }
+        let err = match req.send_string(&encode(&payload)?) {
+            Ok(r) => return Ok(r),
+            Err(ureq::Error::Status(code, r)) => {
+                let e = http_error(code, r);
+                if !matches!(code, 400 | 422) || !e.message.to_ascii_lowercase().contains("stream") {
+                    return Err(e);
+                }
+                e
+            }
+            Err(ureq::Error::Transport(t)) => return Err(transport_error(base_url, &t)),
+        };
+        let map = payload.as_object_mut().unwrap();
+        if map.remove("stream_options").is_none()
+            && map.insert("stream".to_string(), Value::Bool(false)) == Some(Value::Bool(false))
+        {
+            return Err(err);
+        }
     }
 }
 
@@ -282,7 +418,8 @@ fn read_until(
                 format!("model request took longer than {total}s in total"),
                 true,
                 None,
-            ));
+            )
+            .of(ErrorKind::Timeout));
         }
         match reader.read(&mut buf) {
             Ok(0) => return Ok(out),
@@ -302,23 +439,26 @@ fn read_until(
                     format!("network error reading model response: {e}"),
                     true,
                     None,
-                ));
+                )
+                .of(ErrorKind::Offline));
             }
         }
     }
 }
 
-fn http_error(code: u16, resp: ureq::Response) -> ProviderError {
+pub(crate) fn http_error(code: u16, resp: ureq::Response) -> ProviderError {
     let header_ra = parse_retry_after(resp.header("Retry-After"));
     let mut buf = Vec::new();
     let _ = resp.into_reader().take(2048).read_to_end(&mut buf);
     let mut detail = String::new();
+    let mut quota = false;
     let mut retry_after = header_ra;
     if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&buf) {
         if let Some(Value::Object(err)) = map.get("error") {
             if let Some(m) = err.get("message").and_then(Value::as_str) {
                 detail = m.chars().take(300).collect();
             }
+            quota = err.get("code").and_then(Value::as_str) == Some("insufficient_quota");
             if retry_after.is_none() {
                 retry_after = err
                     .get("retry_after")
@@ -346,24 +486,40 @@ fn http_error(code: u16, resp: ureq::Response) -> ProviderError {
     }
     let retryable = code == 408 || code == 429 || code >= 500;
     let transient = code == 408 || code >= 500;
+    let kind = match code {
+        401 => ErrorKind::KeyRejected,
+        402 => ErrorKind::NoCredit,
+        408 => ErrorKind::Timeout,
+        429 if quota => ErrorKind::NoCredit,
+        429 => ErrorKind::RateLimited,
+        c if c >= 500 => ErrorKind::ProviderDown,
+        _ => ErrorKind::ProviderRefused,
+    };
     ProviderError {
         message: msg,
         retryable,
         transient,
         retry_after,
+        kind,
     }
 }
 
 pub fn parse_and_validate_response(raw: &[u8]) -> Result<Value, ProviderError> {
     let preview: String = String::from_utf8_lossy(&raw[..raw.len().min(300)]).into_owned();
-    let bad = || {
-        ProviderError::retryable(
-            format!("unexpected response from model API: {preview:?}"),
-            true,
-            None,
-        )
-    };
-    let data: Value = serde_json::from_slice(raw).map_err(|_| bad())?;
+    let data: Value = serde_json::from_slice(raw).map_err(|_| unexpected(&preview))?;
+    validate_response(&data, &preview)
+}
+
+fn unexpected(preview: &str) -> ProviderError {
+    ProviderError::retryable(
+        format!("unexpected response from model API: {preview:?}"),
+        true,
+        None,
+    )
+}
+
+pub(crate) fn validate_response(data: &Value, preview: &str) -> Result<Value, ProviderError> {
+    let bad = || unexpected(preview);
     let choice = data
         .get("choices")
         .and_then(Value::as_array)
@@ -819,14 +975,17 @@ fn codex_sse_error(event_val: &Value) -> ProviderError {
         .get("message")
         .and_then(Value::as_str)
         .unwrap_or("Codex Responses API returned an error");
+    let limited = code.contains("rate_limit") || code.contains("usage_limit");
+    let kind = if limited { ErrorKind::RateLimited } else { ErrorKind::ProviderRefused };
     let retryable = code.contains("rate_limit")
         || code.contains("server_error")
         || code.contains("overloaded")
         || code.contains("timeout");
     if retryable {
-        ProviderError::retryable(format!("Codex API error ({code}): {msg}"), code != "rate_limit", None)
+        let e = ProviderError::retryable(format!("Codex API error ({code}): {msg}"), code != "rate_limit", None);
+        if limited { e.of(kind) } else { e }
     } else {
-        ProviderError::permanent(format!("Codex API error: {msg}"))
+        ProviderError::permanent(format!("Codex API error: {msg}")).of(kind)
     }
 }
 
@@ -1067,6 +1226,67 @@ fn is_official_codex_url(base_url: &str) -> bool {
     })
 }
 
+/// Sends one Codex request, renewing the sign-in once if it was turned down. `live` drops the
+/// whole-request time limit, so only silence ends a stream.
+fn codex_open(
+    agent: &ureq::Agent,
+    s: &Settings,
+    body: &str,
+    live: bool,
+) -> Result<ureq::Response, ProviderError> {
+    let url = format!("{}/responses", s.base_url.trim_end_matches('/'));
+    let mut token = crate::codex_auth::get_valid_access_token(agent, s, None, None)?;
+    let mut retried_401 = false;
+
+    loop {
+        let mut req = agent
+            .post(&url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .set("Accept", "text/event-stream");
+        req = if live {
+            req.set("Accept-Encoding", "identity")
+        } else {
+            req.timeout(Duration::from_secs_f64(s.request_timeout.max(1.0)))
+        };
+
+        if is_official_codex_url(&s.base_url) {
+            req = req
+                .set("User-Agent", &format!("Chelus/{}", crate::config::VERSION))
+                .set("originator", "chelus");
+        } else {
+            req = req
+                .set("User-Agent", &format!("codex_cli_rs/{} (Chelus)", crate::config::VERSION))
+                .set("originator", "codex_cli_rs");
+        }
+        for (k, v) in crate::codex_auth::jwt_account_headers(&token) {
+            req = req.set(&k, &v);
+        }
+
+        match req.send_string(body) {
+            Ok(resp) => return Ok(resp),
+            Err(ureq::Error::Status(401, r)) if !retried_401 => {
+                retried_401 = true;
+                // Drain body briefly before retrying with a refreshed token.
+                let mut _sink = Vec::new();
+                let _ = r.into_reader().take(2048).read_to_end(&mut _sink);
+                if std::env::var("CHELUS_CODEX_ACCESS_TOKEN").is_ok_and(|v| !v.trim().is_empty()) {
+                    return Err(ProviderError::permanent(
+                        "Codex returned HTTP 401 for CHELUS_CODEX_ACCESS_TOKEN.",
+                    )
+                    .of(ErrorKind::SignedOut));
+                }
+                token = crate::codex_auth::get_valid_access_token(agent, s, Some(&token), None)?;
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let e = http_error(code, r);
+                return Err(if code == 401 { e.of(ErrorKind::SignedOut) } else { e });
+            }
+            Err(ureq::Error::Transport(t)) => return Err(transport_error(&s.base_url, &t)),
+        }
+    }
+}
+
 impl ProviderClient {
     fn chat_once_codex(
         &self,
@@ -1074,76 +1294,10 @@ impl ProviderClient {
         messages: &[Value],
         tools: &[Value],
     ) -> Result<Value, ProviderError> {
-        let url = format!("{}/responses", s.base_url.trim_end_matches('/'));
-        let body = serde_json::to_string(&build_codex_payload(s, messages, tools))
-            .map_err(|e| ProviderError::permanent(format!("failed to encode Codex request: {e}")))?;
+        let body = encode(&build_codex_payload(s, messages, tools))?;
         let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
-        let mut token = crate::codex_auth::get_valid_access_token(&self.agent, s, None, None)?;
-        let mut retried_401 = false;
-
-        loop {
-            let mut req = self
-                .agent
-                .post(&url)
-                .set("Authorization", &format!("Bearer {token}"))
-                .set("Content-Type", "application/json")
-                .set("Accept", "text/event-stream")
-                .timeout(Duration::from_secs_f64(s.request_timeout.max(1.0)));
-
-            if is_official_codex_url(&s.base_url) {
-                req = req
-                    .set("User-Agent", &format!("Chelus/{}", crate::config::VERSION))
-                    .set("originator", "chelus");
-            } else {
-                req = req
-                    .set("User-Agent", &format!("codex_cli_rs/{} (Chelus)", crate::config::VERSION))
-                    .set("originator", "codex_cli_rs");
-            }
-            for (k, v) in crate::codex_auth::jwt_account_headers(&token) {
-                req = req.set(&k, &v);
-            }
-
-            match req.send_string(&body) {
-                Ok(resp) => {
-                    let raw = read_until(resp.into_reader(), deadline, s.request_deadline)?;
-                    return parse_codex_sse(&raw);
-                }
-                Err(ureq::Error::Status(401, r)) if !retried_401 => {
-                    retried_401 = true;
-                    // Drain body briefly before retrying with a refreshed token.
-                    let mut _sink = Vec::new();
-                    let _ = r.into_reader().take(2048).read_to_end(&mut _sink);
-                    if std::env::var("CHELUS_CODEX_ACCESS_TOKEN").is_ok_and(|v| !v.trim().is_empty()) {
-                        return Err(ProviderError::permanent(
-                            "Codex returned HTTP 401 for CHELUS_CODEX_ACCESS_TOKEN.",
-                        ));
-                    }
-                    token = crate::codex_auth::get_valid_access_token(
-                        &self.agent,
-                        s,
-                        Some(&token),
-                        None,
-                    )?;
-                }
-                Err(ureq::Error::Status(code, r)) => {
-                    return Err(http_error(code, r));
-                }
-                Err(ureq::Error::Transport(t)) => {
-                    let msg = t.to_string();
-                    let low = msg.to_ascii_lowercase();
-                    if low.contains("certificate") || (low.contains("tls") && low.contains("verify")) {
-                        return Err(ProviderError::permanent(format!(
-                            "TLS certificate check failed for {}: {msg}. Check the phone's date and time.",
-                            s.base_url
-                        )));
-                    }
-                    return Err(ProviderError::retryable(
-                        format!("could not reach {}: {msg}", s.base_url),
-                        true,
-                        None,
-                    ));
-                }
-            }
-        }
+        let resp = codex_open(&self.agent, s, &body, false)?;
+        let raw = read_until(resp.into_reader(), deadline, s.request_deadline)?;
+        parse_codex_sse(&raw)
     }
 }

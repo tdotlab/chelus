@@ -727,6 +727,59 @@ pub fn forget(s: &Settings, target: &str, number: &str) -> Result<String, String
     Ok(format!("forgot {label} #{idx}: {}", preview(&removed)))
 }
 
+/// The id the app uses for an entry: it changes with the text, so a stale screen can't hit another.
+pub fn entry_id(text: &str) -> String {
+    crate::notes::sha1_10(text.as_bytes())
+}
+
+/// How full a store is: characters used and allowed.
+pub fn usage(s: &Settings, target: &str) -> Result<(usize, usize, Vec<String>), String> {
+    let (_, _, _, limit) = target_file(s, target)?;
+    let entries = read(s, target)?;
+    Ok((store_size(&entries), limit, entries))
+}
+
+/// The owner's own change: `id` picks an entry (none adds one), `text` replaces it (none deletes it).
+/// `Ok(false)` means no entry has that id any more.
+pub fn owner_change(s: &Settings, target: &str, id: Option<&str>, text: Option<&str>) -> Result<bool, String> {
+    let (_, label, _, limit) = target_file(s, target)?;
+    let _lock = FileLock::acquire(&root(s).join(".lock"))
+        .map_err(|e| format!("cannot lock memories: {e}"))?;
+    let mut entries = read(s, target)?;
+    let at = match id {
+        None => entries.len(),
+        Some(id) => match entries.iter().position(|e| entry_id(e) == id) {
+            Some(i) => i,
+            None => return Ok(false),
+        },
+    };
+    match text.map(|t| t.replace("\r\n", "\n").trim().to_string()) {
+        None => {
+            entries.remove(at);
+        }
+        Some(t) => {
+            if t.is_empty() {
+                return Err("the entry must not be empty".to_string());
+            }
+            if has_delim_line(&t) {
+                return Err("an entry can't hold a line with only '§'".to_string());
+            }
+            scan_mem(entries.get(at).map(String::as_str), &t)?;
+            if at < entries.len() {
+                entries[at] = t;
+            } else {
+                entries.push(t);
+            }
+            let size = store_size(&entries);
+            if size > limit {
+                return Err(format!("{label} would be {size} characters, over its limit of {limit}"));
+            }
+        }
+    }
+    write_entries(s, target, &entries)?;
+    Ok(true)
+}
+
 pub fn pending_card(rec: &PendingRecord, s: &Settings) -> String {
     let target = rec.payload.get("target").and_then(Value::as_str).unwrap_or("memory");
     let ops = rec.payload.get("ops").and_then(Value::as_array).cloned().unwrap_or_default();

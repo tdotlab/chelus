@@ -47,6 +47,7 @@ When `chelus` is invoked internally as `chelus __job-worker <meta> <cmd>`, `src/
 ### Agent core & providers
 - `agent.rs` — turn loop, system prompt assembly, tool dispatch, context injection, and session updates.
 - `provider.rs` — blocking HTTPS client (`ureq`) for DeepSeek, Codex, and OpenAI-compatible APIs, retries/backoff, response validation, and live model discovery.
+- `stream.rs` — live replies for the Android app: server-sent events from every provider, read on a helper thread so a stop is immediate.
 - `codex_auth.rs` — ChatGPT/Codex OAuth device-code login, token refresh, `~/.codex/auth.json` import, status summary, and logout.
 - `config.rs` — `Settings` struct, strict TOML parsing, `local` profile overrides, XDG directory resolution, Chelys→Chelus migration, and `load_env_file()`.
 - `guardrails.rs` — iteration limits, tool-budget guards, and failure closeout.
@@ -72,6 +73,7 @@ When `chelus` is invoked internally as `chelus __job-worker <meta> <cmd>`, `src/
 
 ### Channels, telemetry & OS utilities
 - `telegram.rs` — long-polling HTTPS Bot API bridge, owner/guest isolation, photo/vision support (up to 10 MiB, ephemeral), inline-keyboard approval/pending cards, bot command registration, and `/stats` footer.
+- `app/` — `chelus app`, the back end of the Android app: JSON lines on stdin and stdout, no port ([APP_PROTOCOL.md](APP_PROTOCOL.md)). `mod.rs` reads requests and owns the pipe; `chat.rs` runs turns and turns `AgentEvent`s into events; `approvals.rs` keeps approvals in SQLite; `jobs.rs` schedules; `packages.rs` and `base.rs` look after the Linux base; `setup.rs` signs in and checks keys; `library.rs` serves memory, notes and skills.
 - `stats.rs` — runtime memory/CPU/thermal/battery footer with optional ADB telemetry cache reader.
 - `fs_util.rs` — atomic writes, `0600`/`0700` file permissions, lexical realpath & containment checks.
 
@@ -86,6 +88,7 @@ When `chelus` is invoked internally as `chelus __job-worker <meta> <cmd>`, `src/
 
 - **Path confinement:** Generic file tools (`list_dir`, `read_file`, `write_file`, `edit_file`, `search_files`) refuse `~/.config/chelus/`, `~/.local/share/chelus/`, the notes vault, and `~/.ssh`.
 - **Risky-tool approval gate:** `write_file`, `edit_file`, `run_shell`, and mutating `cron` actions ask before running (`ask` mode). `Always` grants bind to an exact SHA-256 fingerprint of tool, normalized real working directory, target, and effect arguments—never a prefix wildcard.
+- **Approvals in the app:** each one is a database row holding a fingerprint of the tool, its arguments, the folder and the card as shown. An answer is a single conditional `UPDATE`, and so is spending it right before the step runs, so it can be neither answered nor used twice, also across restarts. The app can answer an open approval but has no request that skips one.
 - **Shell caveat:** `run_shell` is **not** a sandbox. Once approved, a command executes with the user's OS permissions and inherits `~/.config/chelus/env`.
 - **Guest isolation:** Telegram guests use separate conversation sessions, stay confined to `workdir`, cannot read memory/notes/skills, and cannot run risky tools or create grants.
 - **Network & prompt safety:** `web_fetch` rejects loopback, private, link-local, and cloud-metadata IP ranges (including via redirects/DNS) and credentialed URLs. `skills/guard.rs` and `cron/scan.rs` block secret paths and prompt-injection patterns.

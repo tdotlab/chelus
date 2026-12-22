@@ -24,6 +24,7 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 - `skills/` (`mod.rs`, `tools.rs`, `guard.rs`), `learn.rs`, `review.rs`, `curator.rs`: skills, security scanning, background review, weekly curation.
 - `tools/` (`mod.rs`, `edit.rs`, `search.rs`, `web.rs`, `jobs.rs`), `approval.rs`: built-in tools, approval cards, exact-SHA256 grants.
 - `schedule.rs`, `cron/` (`mod.rs`, `scan.rs`, `tool.rs`): schedule parser, unattended runner, script scrubbing, prompt scan, `cron` tool.
+- `stream.rs`, `app/` (`mod.rs`, `chat.rs`, `approvals.rs`, `jobs.rs`, `base.rs`, `packages.rs`, `setup.rs`, `library.rs`, `view.rs`, `errors.rs`): streamed replies, and `chelus app`, the back end of the Android app (protocol: `docs/APP_PROTOCOL.md`; tests: `tests/app/`).
 - `telegram.rs`, `stats.rs`: Telegram Bot API bridge, guest isolation, inline cards, runtime telemetry footer.
 - `tests/*.rs`: Rust integration tests (mocked HTTP, no live API calls).
 
@@ -33,7 +34,7 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 - `scripts/`: Rust `termux-boot-chelus.sh` and optional `chelus-telemetry.sh`.
 - `website/`: product site and guides (GitHub Pages, deployed from `main`); run `python3 -m unittest discover -s website/tests`.
 - `bench/`: Docker test bench and simulator (currently drives `legacy/chelus`).
-- `docs/`: `ARCHITECTURE.md`, `CAPABILITIES.md`, `STATUS.md`, `ROADMAP.md`, `NOTES.md`, `LOCAL.md`, and `docs/hermes/`.
+- `docs/`: `ARCHITECTURE.md`, `APP_PROTOCOL.md`, `CAPABILITIES.md`, `STATUS.md`, `ROADMAP.md`, `NOTES.md`, `LOCAL.md`, and `docs/hermes/`.
 
 ## Verification
 

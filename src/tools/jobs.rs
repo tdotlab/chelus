@@ -128,7 +128,7 @@ impl JobStatus {
             }
             "timeout" => format!("stopped after {}s time limit", self.meta.limit),
             "killed" => "stopped".to_string(),
-            "lost" => "ended without a result (phone restarted or worker lost)".to_string(),
+            "lost" => "ended without a result (device restarted or worker lost)".to_string(),
             _ => {
                 if d.error.is_empty() {
                     format!("failed ({})", d.reason)

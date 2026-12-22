@@ -18,7 +18,7 @@ pub const MAX_FAILURES: usize = 3;
 pub const PENDING_CAP: usize = 10;
 pub const ORIGIN: &str = "memory_review";
 
-const GUIDANCE: &str = "## Persistent memory\nSave durable, concise facts about the owner (target='user') and this phone/setup (target='memory') using the `memory` tool. Never save secrets, keys, tokens, or temporary task state.";
+const GUIDANCE: &str = "## Persistent memory\nSave durable, concise facts about the owner (target='user') and this device and its setup (target='memory') using the `memory` tool. Never save secrets, keys, tokens, or temporary task state.";
 const NOTES_POINTER: &str = "For longer reference info (people, projects, places, lists, decisions), use the notes tools instead of filling memory.";
 const SEARCH_GUIDANCE: &str = "Use `session_search` to look up details from past conversations.";
 
@@ -31,7 +31,7 @@ fn target_file(s: &Settings, target: &str) -> Result<(PathBuf, &'static str, &'s
         "memory" => Ok((
             root(s).join("MEMORY.md"),
             "memory",
-            "MEMORY (your notes on this phone and its setup)",
+            "MEMORY (your notes on this device and its setup)",
             s.memory_char_limit.max(1) as usize,
         )),
         "user" => Ok((

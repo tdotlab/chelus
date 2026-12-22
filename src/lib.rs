@@ -7,6 +7,7 @@ pub mod compaction;
 pub mod config;
 pub mod cron;
 pub mod curator;
+pub mod device;
 pub mod fs_util;
 pub mod guardrails;
 pub mod learn;

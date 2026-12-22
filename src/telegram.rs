@@ -33,15 +33,14 @@ pub const APPROVAL_SECONDS: u64 = 180;
 pub const CARD_DETAIL: usize = 2500;
 const MAX_QUEUED: usize = 100;
 
-const HELP: &str = "Chelus, on the phone.\n\
-Just talk to me. Commands:\n\
+const HELP: &str = "This is Chelus. Just talk to me. Commands:\n\
 /new  start a fresh conversation\n\
 /learn [what]  turn something into a skill (empty: what we just did)\n\
 /skills  list skills and waiting changes\n\
 /approvals [revoke ID|clear]  ordinary tool grants\n\
 /pending  show skill changes waiting for your OK\n\
 /undo <skill>  undo the last change to a skill\n\
-/memory  what I remember about you and this phone\n\
+/memory  what I remember about you and this device\n\
 /memory forget user|memory N  delete entry N\n\
 /notes  the notes folder: recent notes, broken links (/notes check: a full check)\n\
 /note NAME  show one note\n\
@@ -52,8 +51,7 @@ Just talk to me. Commands:\n\
 /stats reset  restore default mem/cpu/bat and enable footer\n\
 /help  this message";
 
-const GUEST_HELP: &str = "Chelus, on the phone.\n\
-Just talk to me. Commands:\n\
+const GUEST_HELP: &str = "This is Chelus. Just talk to me. Commands:\n\
 /new  start a fresh conversation\n\
 /stats [on|off|info]  toggle/set runtime footer, or show telemetry\n\
 /stats add|remove mem cpu bat swap up disk  select fields for this chat\n\
@@ -70,7 +68,7 @@ const MENU: &[(&str, &str, bool)] = &[
     ("skills", "List skills and changes waiting for your OK", true),
     ("pending", "Show skill changes waiting for your OK", true),
     ("undo", "Undo the last change to a skill: /undo <skill>", true),
-    ("memory", "What I remember about you and this phone", true),
+    ("memory", "What I remember about you and this device", true),
     ("notes", "The notes folder: recent notes and broken links", true),
     ("note", "Show one note: /note NAME", true),
     ("cron", "Scheduled jobs: /cron pause|resume|run|remove JOB", true),

@@ -17,7 +17,6 @@ Companion work:
 
 ## 2. Past the phone
 
-- The built-in system prompt and some command and chat text still assume Termux on a phone (`src/agent.rs`, `src/cli.rs`, `src/telegram.rs`). Chelus should describe the device it is actually on.
 - Kindle: reboot test, then exercise tools and the Telegram bridge on the device.
 - Ship static musl binaries so devices with no compiler don't need a cross-build (part of §1).
 

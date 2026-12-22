@@ -87,7 +87,7 @@ Chelus stops before a risky step and asks. **Only an `approval.answer` with an i
 
 ```json
 {"event":"approval.asked","approval":{"id":"a_5f0c9e…","turn":"12.3","session":12,"step":"12.3.2","tool":"run_shell",
-  "title":"Run a shell command on the phone","command":"rm tenrex-*.apk lemux-*.apk","folder":"/data/…/downloads",
+  "title":"Run a shell command","command":"rm tenrex-*.apk lemux-*.apk","folder":"/data/…/downloads",
   "detail":"$ rm tenrex-*.apk lemux-*.apk\n(timeout: 120s)","reason":"These are five old installers, and deleting them frees 1.6 GB.",
   "choices":[{"id":"once","label":"Allow once"},{"id":"session","label":"Allow risky tools this conversation"},{"id":"always","label":"Always this action"},{"id":"deny","label":"Deny"}],
   "asked_at":1797890100.0,"expires_at":1797891900.0,"hidden_characters":false}}

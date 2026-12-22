@@ -45,8 +45,8 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
 
 Updated 2026-12-22. The APK carries `chelus app`, the Termux-derived base and the app; see [android/README.md](../android/README.md) for what is not built.
 
-- **Verified on a PC only:** unit tests, including six that drive a real host `chelus app` through the app's own link against a pretend model; lint; release builds for arm64, arm32 and x86_64; and the first-run, API-key, reply and approval screens rendered on the JVM against a real host binary.
-- **Not verified:** the app has not started on an emulator or phone. The Android-built binaries have not been executed. ChatGPT sign-in and a real model have not been tried from the app. `android/ci/walk.py` was rewritten for the real back end and has not been run.
+- **On a phone:** the owner used test build 0.1.2 on a real phone on 2026-12-22. It found a false "Reconnecting" after the phone slept, `proot-distro` failing to install, and no quick way to change the model. All three are fixed in the source, but the fixes have not been on a phone yet.
+- **Verified on a PC:** unit tests, some of which drive a real host `chelus app` through the app's own link against a pretend model; lint; release builds for arm64, arm32 and x86_64. The package hook repacked the real git, nodejs-lts, openssh, proot, proot-distro and python packages of 2026-12-22; `proot-distro` has not been run.
 - **Known risk:** Android 12 and later may kill child processes of apps that start many of them, which can affect long terminal jobs.
 
 ## Android app back end (`chelus app`)

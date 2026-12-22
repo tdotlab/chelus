@@ -9,7 +9,7 @@ The measurements below were taken with the Python edition, now [Chelus Legacy](.
 A 0.8B model drowns in Chelus's full prompt (about 7,000 tokens of instructions and 30 tool schemas), and a phone reads prompt text at about 9 tokens a second. The local profile cuts the first request to about 730 tokens:
 
 - **Five tools:** `list_dir`, `read_file`, `write_file`, `run_shell` and `battery_status`, with short schemas. `write_file` and `run_shell` still go through the approval card, the same as on the full profile; the file tools keep their limits.
-- **A short prompt:** [persona_local.md](../legacy/chelus/persona_local.md) plus one line about approvals (and one for guests). Put your own in `~/.config/chelus/persona-local.md`. `persona.md` is not used.
+- **A short prompt:** [local.md](../src/personas/local.md) plus one line about approvals (and one for guests). Put your own in `~/.config/chelus/persona-local.md`. `persona.md` is not used.
 - **Off:** skills, memory, notes, web, scheduling tools, session search, the background reviews and compaction. `/learn` says it needs the full profile.
 - **`read_file`** puts a `[path, N lines]` line in front of a whole file, which kept the small model from confusing one file with another (10 of 16 runs right instead of 3 in one tuning test).
 

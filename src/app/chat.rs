@@ -772,7 +772,7 @@ fn send(app: &Arc<App>, store: &Store, p: &Value) -> Result<Act, AppError> {
     load_api_key(&s).map_err(|e| AppError::from_text(&e.0, "signed_out"))?;
     if let Some((free, _)) = base::space(&s.data_dir) {
         if free < NEEDED_TO_CHAT {
-            return Err(AppError::new("phone_full", "The phone is out of space, so nothing could be saved.")
+            return Err(AppError::new("phone_full", "This device is out of space, so nothing could be saved.")
                 .with("needed", json!(NEEDED_TO_CHAT))
                 .with("free", json!(free)));
         }

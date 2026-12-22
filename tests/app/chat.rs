@@ -635,7 +635,7 @@ fn a_full_reply_that_asks_for_two_tools_keeps_their_order() {
     c.send(s, "Go");
     let ask = c.event("approval.asked")["approval"].clone();
     assert_eq!(ask["full"], "long ".repeat(200), "the card can show all of it");
-    assert_eq!(ask["title"], "Create a file on the phone");
+    assert_eq!(ask["title"], "Create a file");
     c.ok("approval.answer", json!({ "id": ask["id"], "choice": "once" }));
     c.event("turn.done");
     let titles: Vec<String> = c.events("step.start").iter().map(|e| e["title"].as_str().unwrap().to_string()).collect();

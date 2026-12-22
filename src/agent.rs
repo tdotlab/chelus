@@ -108,20 +108,16 @@ pub fn system_prompt(
         .filter(|n| tools::find_spec(n).is_some_and(|sp| sp.risky))
         .collect();
     let arch = std::env::consts::ARCH;
-    let place = if IN_APP.load(Ordering::Relaxed) {
-        "live in the Chelus app on an Android phone, on a small Linux base where pkg and apt work"
-    } else {
-        "run inside Termux on a small Android phone"
-    };
+    let place = crate::device::place(IN_APP.load(Ordering::Relaxed));
     let mut prompt = format!(
         "{}\n\n## Where you are\n\
-         You {place} ({arch}, Chelus Rust {}). \
-         Your tools act on this phone. Working directory: {}. \
+         You {place}. This is Chelus {} for {arch}. \
+         Your tools act on this device. Working directory: {}. \
          Each user message ends with the local time it was sent.\n\
          The owner must approve {} before they run; a denial is final for that call, so don't retry it. \
          Fill in `purpose` plainly: the owner decides from it on a small screen. \
          You get at most {} model steps per message. Tool output is cut off after {} characters{}. \
-         Keep replies short: the owner may be reading on a phone.",
+         Keep replies short: the owner may be reading on a small screen.",
         load_persona(s),
         crate::config::VERSION,
         s.workdir,

@@ -38,7 +38,7 @@ pub const LOCAL_TOOLS: &[&str] = &[
 
 pub const OWNER_GROUPS: &[&str] = &["skills", "memory", "cron", "web", "shell_jobs", "notes"];
 
-pub const PURPOSE_DESC: &str = "One plain sentence for the owner, who reads it on a phone before approving: what this does and why, in everyday words, no jargon. Example: 'Check how full storage is, because you asked why downloads fail.'";
+pub const PURPOSE_DESC: &str = "One plain sentence for the owner, who reads it on a small screen before approving: what this does and why, in everyday words, no jargon. Example: 'Check how full storage is, because you asked why downloads fail.'";
 
 #[derive(Debug, Clone)]
 pub struct ToolError(pub String);
@@ -250,7 +250,7 @@ pub fn all_tool_specs() -> &'static [ToolSpec] {
                 risky: true,
                 max_output: None,
                 spill: true,
-                description: "Run a shell command in Termux. Requires owner approval. Use background=true for slow commands.",
+                description: "Run a shell command on this device. Requires owner approval. Use background=true for slow commands.",
                 schema: || json!({
                     "type": "object",
                     "properties": {
@@ -284,7 +284,7 @@ pub fn all_tool_specs() -> &'static [ToolSpec] {
                 risky: false,
                 max_output: None,
                 spill: true,
-                description: "Check battery level, charging state, and temperature via termux-battery-status.",
+                description: "Check battery level, charging state, and temperature.",
                 schema: || json!({ "type": "object", "properties": {}, "required": [] }),
             },
             ToolSpec {
@@ -600,19 +600,19 @@ fn compact_schema(name: &str, default_desc: &str, default_params: Value) -> (&'s
     let folder_p = json!({ "type": "string", "description": "Folder name relative to the working folder." });
     match name {
         "list_dir" => (
-            "List a folder on the phone.",
+            "List a folder.",
             json!({ "type": "object", "properties": { "path": folder_p }, "required": [] }),
         ),
         "read_file" => (
-            "Read a text file on the phone. A long file comes in pieces; the footer says the next offset.",
+            "Read a text file. A long file comes in pieces; the footer says the next offset.",
             json!({ "type": "object", "properties": { "path": path_p, "offset": { "type": "integer" } }, "required": ["path"] }),
         ),
         "write_file" => (
-            "Create or overwrite a text file on the phone. The owner approves it first.",
+            "Create or overwrite a text file. The owner approves it first.",
             json!({ "type": "object", "properties": { "path": path_p, "content": { "type": "string" }, "purpose": short_purpose }, "required": ["path", "content", "purpose"] }),
         ),
         "run_shell" => (
-            "Run a shell command in Termux on the phone. The owner approves it first.",
+            "Run a shell command on this device. The owner approves it first.",
             json!({ "type": "object", "properties": { "command": { "type": "string" }, "purpose": short_purpose }, "required": ["command", "purpose"] }),
         ),
         "battery_status" => (
@@ -711,7 +711,7 @@ pub fn describe_call(name: &str, args: &Value, s: &Settings, reusable: bool) -> 
             let title = if bg {
                 "Run a shell command in the background (up to 30 min)"
             } else {
-                "Run a shell command on the phone"
+                "Run a shell command"
             };
             let detail = if bg {
                 format!("$ {cmd}")
@@ -726,9 +726,9 @@ pub fn describe_call(name: &str, args: &Value, s: &Settings, reusable: bool) -> 
             let content = args.get("content").and_then(Value::as_str).unwrap_or("");
             let exists = resolve_path(s, path, false).map(|p| p.exists()).unwrap_or(false);
             let title = if exists {
-                "Overwrite a file on the phone"
+                "Overwrite a file"
             } else {
-                "Create a file on the phone"
+                "Create a file"
             };
             let chars: Vec<char> = content.chars().collect();
             // Audit fix H7: show byte count + head and tail preview when > 300 chars.
@@ -755,7 +755,7 @@ pub fn describe_call(name: &str, args: &Value, s: &Settings, reusable: bool) -> 
                 detail.push_str(&format!("\n({note})"));
             }
             let summary = format!("edit_file: {path}");
-            ApprovalRequest::new(summary, "Edit a file on the phone", purpose, detail, choices, None)
+            ApprovalRequest::new(summary, "Edit a file", purpose, detail, choices, None)
         }
         _ => {
             let shown = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
@@ -1276,6 +1276,15 @@ pub static APP_BATTERY: Mutex<Option<Value>> = Mutex::new(None);
 pub fn handle_battery_status(s: &Settings) -> Result<String, ToolError> {
     if let Some(v) = APP_BATTERY.lock().ok().and_then(|g| g.clone()) {
         return Ok(v.to_string());
+    }
+    // Android hides the battery's files from apps, so in Termux its own program is the way.
+    if let Some(v) = crate::device::battery(Path::new("/sys/class/power_supply")) {
+        return Ok(v.to_string());
+    }
+    if !crate::manage::which_exists("termux-battery-status") {
+        return Err(ToolError(
+            "this device doesn't say anything about a battery (in Termux, it needs the termux-api package and the Termux:API app)".to_string(),
+        ));
     }
     let (code, out_b, err_b, overflow) = run_bounded(
         "termux-battery-status",

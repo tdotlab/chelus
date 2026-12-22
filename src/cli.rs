@@ -46,7 +46,7 @@ Ctrl-C cancels the current reply.
 More: chelus setup, chelus status, chelus config --help, chelus login --help";
 
 #[derive(Parser)]
-#[command(name = "chelus", version = VERSION, about = "Chelus: a small agent that lives on this phone.")]
+#[command(name = "chelus", version = VERSION, about = "Chelus: a small agent that lives on your device.")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,

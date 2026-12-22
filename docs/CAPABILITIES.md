@@ -13,7 +13,7 @@ This document lists what ships **out of the box** in Chelus, separate from exter
 | **Files** | `search_files` | Regex content search or glob filename search | None | No | No |
 | **Shell** | `run_shell` | Command execution in own process group (64 KB cap, 120s default; `background=true` detaches up to 30m) | **Asks** | No | Yes (fg only) |
 | **Shell** | `shell_jobs` | `list`, `log`, or `kill` detached background shell runs (up to 3 concurrent) | None | No | No |
-| **Device** | `battery_status` | Read battery level, charging state, health, temperature (uses Termux `termux-battery-status`) | None | No | Yes |
+| **Device** | `battery_status` | Read battery level, charging state, health, temperature (from the Android app, `/sys/class/power_supply`, or Termux's `termux-battery-status`) | None | No | Yes |
 | **Web** | `web_fetch` | SSRF-safe public HTTP(S) reader converting HTML to text + links | None | No | No |
 | **Web** | `web_search` | Web search (1–15 results); uses Brave Search if `brave.key` exists, else DuckDuckGo HTML | None | No | No |
 | **Memory** | `memory` | Persistent `MEMORY.md` (2,200 chars) & `USER.md` (1,375 chars) with secret/injection guard | None in chat* | No | No |

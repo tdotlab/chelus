@@ -984,7 +984,7 @@ pub fn jobs_cli(s: &Settings, action: &str, job_id: Option<&str>) -> Result<Stri
 
 // ---- Status / Doctor dashboard ----
 
-fn which_exists(bin: &str) -> bool {
+pub(crate) fn which_exists(bin: &str) -> bool {
     let Some(path_var) = env::var_os("PATH") else {
         return false;
     };

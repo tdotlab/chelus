@@ -358,7 +358,7 @@ public final class StandIn implements Link {
                     .say("Your Downloads folder, mostly. It holds 4.1 GB, and 1.6 GB of that is five old installers. "
                             + "Those apps are already on the phone, so the files do nothing now. The rest is video.")
                     .pause(300)
-                    .ask("run_shell", "Run a shell command on the phone", "rm tenrex-*.apk lemux-*.apk",
+                    .ask("run_shell", "Run a shell command", "rm tenrex-*.apk lemux-*.apk",
                             "~/storage/downloads", "$ rm tenrex-*.apk lemux-*.apk\n(timeout: 120s)",
                             "These are five old installers, and deleting them frees 1.6 GB.", true, yes -> {
                                 Scene n = then(chat);
@@ -372,7 +372,7 @@ public final class StandIn implements Link {
             s.step("Read bin/backup-notes", "12 lines", 500, "done")
                     .say("The backup sends your notes even when nothing changed. I can make it check first.")
                     .pause(200)
-                    .ask("edit_file", "Edit a file on the phone", "", "",
+                    .ask("edit_file", "Edit a file", "", "",
                             "File: bin/backup-notes\n  #!/bin/sh\n  set -e\n+ [ notes -nt .last-backup ] || exit 0\n"
                                     + "  tar czf notes.tgz notes\n- scp notes.tgz backup:notes/\n"
                                     + "+ scp notes.tgz backup:notes/$(date +%F).tgz\n+ touch .last-backup\n  rm notes.tgz",

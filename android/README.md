@@ -8,13 +8,13 @@ carries.
 **Where it stands:** the app runs Chelus itself. `chelus app` ships inside the APK and talks to the
 screen over a pipe ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)), so chat, approvals, stop,
 history and search are real, and you connect a model in the app (ChatGPT sign-in or an API key). The
-terminal and Files share the same home folder and programs as chat. Nothing has run on a real phone
-yet.
+terminal and Files share the same home folder and programs as chat. What has run on a real phone is
+in [`docs/STATUS.md`](../docs/STATUS.md).
 
 Not built: waking the phone for scheduled jobs (they run only while Chelus is open and the phone is
 awake), approval notifications, the storage and package screens, editing or deleting memory, notes,
 skills and jobs from their pages, loading more than the last 30 turns of a conversation, a lasting
-signing key, and upgrading the Linux base when the app updates.
+signing key, and upgrading the packages of the Linux base when the app updates.
 
 ## Get a test build
 
@@ -54,10 +54,10 @@ To also run the tests that drive a real Chelus, build one for your machine (`car
 - `ui/`: colors and type (`Look`), the avatar (`AvatarState` decides, `Avatar` draws), the head that
   looks over the approval panel (`Peek`), Markdown (`Markdown`, `Prose`).
 - `MainActivity` is the only screen. `Header` stays put while chat and terminal trade places.
-  `Transcript`, `AskPanel` and `Composer` are the chat; `Drawer` is the sidebar; `Shelf` holds the
+  `Transcript`, `AskPanel` and `Composer` (with the model and its reasoning) are the chat; `Drawer` is the sidebar; `Shelf` holds the
   pages it opens (`Files`, `ModelPages` for signing in and picking a model, and `Library` for memory,
   notes, skills and jobs); `Inside` is the page behind the avatar; `Sheet` is the menus.
-- `App` starts Chelus once the Linux base is unpacked. `Keep` is the foreground service that holds
+- `App` starts Chelus once the Linux base is unpacked, and tells it when the network changes. `Keep` is the foreground service that holds
   the phone awake while Chelus works.
 - `term/`: `Base` unpacks the Linux system once, `Shell` is the one shell behind the terminal, and
   `Above` prints Chelus's commands above its prompt. `TerminalPane` is what you see of it.

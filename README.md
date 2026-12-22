@@ -22,15 +22,13 @@ The agent lives on your device. The model does not: Chelus talks to ChatGPT, Dee
 |---|---|---|---|
 | **Galaxy S25** (ARM64 Android) | Rust binary in Termux | Runs Chelus 0.9.0 | A logged multi-day unattended run |
 | **Kindle Basic, 10th gen** (jailbroken, e-ink) | The ordinary ARMv7 static binary, over SSH | ChatGPT device-code sign-in and a real answer from `gpt-6-luna`, on the device | Survival across a reboot, tools, Telegram, long runs |
-| **Android app** (ARM64 and ARMv7, Android 8+) | [`android/`](android/README.md): chat, avatar and a real terminal in one APK | Builds; tests on a PC, some driving a real `chelus` against a pretend model | A confirmed run on a physical phone with the real back end |
+| **Android app** (ARM64 and ARMv7, Android 8+) | [`android/`](android/README.md): chat, avatar and a real terminal in one APK | Used on a real phone by its owner (test build 0.1.2, 2026-12-22), who came back with a list of faults | The fixes since then, on a phone |
 | **Galaxy A10e** (32-bit Termux) | [Chelus Legacy](legacy/README.md), the Python edition | Used live, including Telegram and scheduled jobs | The Rust binary |
 | **iPad** (iSH, Alpine i686) | Chelus Legacy | `ask` and `chat` | The Rust binary |
 | **x86_64 Linux** | Rust binary | The test suite | |
 | **Pi Zero and other ARM boards** | Static musl binary | Emulation only (QEMU) | Real hardware |
 
 The Kindle is the point. Nothing in Chelus is Kindle-specific: it is a static binary that carries its own TLS roots and SQLite, so a locked-down e-reader with no compiler and no Python is enough, once you have a shell on it.
-
-One honest wart: the built-in system prompt still says Chelus lives in Termux on a phone (or in the Android app), so a Chelus on a Kindle will tell you it is on a phone.
 
 ## How small
 
@@ -94,7 +92,7 @@ ssh -t kindle 'HOME=/var/local/chelus-home /var/local/chelus'
 
 A native app with its own trimmed Termux inside, so there is nothing else to install. Chat is the home screen, with Chelus's avatar above it; a sidebar opens a real terminal, your files, memory, notes, skills, jobs and past conversations. Sign in to ChatGPT or paste an API key inside the app.
 
-It is young. Test APKs come from the [Android app workflow](https://github.com/tdotlab/chelus/actions/workflows/android.yml) (GitHub sign-in needed to download; arm64 is about 27 MB, arm32 about 23 MB). Scheduled jobs don't wake the phone, approvals raise no notification, the avatar has no animation yet, and test builds use a throwaway signing key. Full list and build steps: [android/README.md](android/README.md).
+It is young. Test APKs come from the [Android app workflow](https://github.com/tdotlab/chelus/actions/workflows/android.yml) (GitHub sign-in needed to download; arm64 is about 31 MB, arm32 about 26 MB). Scheduled jobs don't wake the phone, approvals raise no notification, and test builds use a throwaway signing key. Full list and build steps: [android/README.md](android/README.md).
 
 ### No Rust at all: Chelus Legacy
 
@@ -133,7 +131,7 @@ In chat: `/status`, `/model`, `/reasoning`, `/new`, `/skills`, `/pending`, `/und
 
 ### What's inside
 
-22 built-in tools: files (list, read, write, edit, search), shell with background jobs, battery (Termux only), web fetch and search, persistent memory, full-text search of past conversations, a linked Markdown notes folder that Obsidian and similar apps can open, skills, and scheduling. Sixteen starter skills are compiled in and installed on first run. Full matrix: [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
+22 built-in tools: files (list, read, write, edit, search), shell with background jobs, battery (Termux, the Android app, and Linux that reports one), web fetch and search, persistent memory, full-text search of past conversations, a linked Markdown notes folder that Obsidian and similar apps can open, skills, and scheduling. Sixteen starter skills are compiled in and installed on first run. Full matrix: [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
 Email, cloud storage, deploy tools and the like are not built in. Save their keys with `chelus env set NAME VALUE` and drive them through the shell tool.
 

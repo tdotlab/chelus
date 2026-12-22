@@ -255,6 +255,10 @@ def connect():
     see("What can I do?")
     shot("empty")
     # The other model, from the message box.
+    # As tall to touch as the button beside it.
+    pill, plus = ([int(n) for n in re.findall(r"\d+", see(w)["bounds"])] for w in ("Model and reasoning: pretend-small", "Attach a file or photo"))
+    if pill[3] - pill[1] < plus[3] - plus[1]:
+        raise SystemExit(f"the model button is too low to tap: {pill}")
     tap("Model and reasoning: pretend-small")
     see("pretend-large")
     see("Model settings")

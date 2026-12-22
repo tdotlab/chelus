@@ -114,6 +114,7 @@ final class Composer extends LinearLayout {
         model.setId(R.id.composer_model);
         model.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         model.setSingleLine();
+        model.setMinHeight(look.px(44)); // setSingleLine() put "one line" in its place
         model.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         model.setPadding(look.px(11), 0, look.px(7), 0);
         android.graphics.drawable.Drawable down = c.getDrawable(R.drawable.ic_down).mutate();

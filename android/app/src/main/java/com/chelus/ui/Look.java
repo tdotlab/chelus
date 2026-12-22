@@ -119,10 +119,9 @@ public final class Look {
         t.setTypeface(MEDIUM);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(px(44));
-        t.setPadding(px(14), 0, px(14), 0);
         Drawable d = press(box(fill, stroke, 9), fill == 0 ? bg : fill);
         t.setBackground(new InsetDrawable(d, 0, px(4), 0, px(4)));
-        t.setPadding(px(14), 0, px(14), 0);
+        t.setPadding(px(14), px(10), px(14), px(10)); // with large text a button can take two lines
         t.setClickable(true);
         t.setFocusable(true);
         role(t, "android.widget.Button");

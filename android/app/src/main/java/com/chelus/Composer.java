@@ -62,10 +62,10 @@ final class Composer extends LinearLayout {
 
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(VERTICAL);
-        box.setBackground(look.box(look.card, look.rule, 14));
+        box.setBackground(look.box(look.card, look.rule, 26));
 
         chips = new LinearLayout(c);
-        chips.setPadding(look.px(10), look.px(8), look.px(10), 0);
+        chips.setPadding(look.px(16), look.px(10), look.px(16), 0);
         HorizontalScrollView s = new HorizontalScrollView(c);
         s.setHorizontalScrollBarEnabled(false);
         s.addView(chips);
@@ -75,6 +75,7 @@ final class Composer extends LinearLayout {
 
         LinearLayout row = new LinearLayout(c);
         row.setGravity(Gravity.BOTTOM);
+        row.setPadding(look.px(4), look.px(3), look.px(3), look.px(3));
         ImageView plus = look.icon(R.drawable.ic_add, "Attach a file or photo", look.ink);
         plus.setOnClickListener(v -> acts.attach());
         row.addView(plus, new LayoutParams(look.px(44), look.px(44)));
@@ -181,7 +182,7 @@ final class Composer extends LinearLayout {
             end.setImageResource(working ? R.drawable.ic_stop : R.drawable.ic_send);
             end.setImageTintList(ColorStateList.valueOf(look.on));
             end.setBackground(new android.graphics.drawable.InsetDrawable(
-                    look.press(look.box(look.fill, 0, 9), look.fill), look.px(6)));
+                    look.press(look.box(look.fill, 0, 18), look.fill), look.px(4)));
             end.setContentDescription(working ? "Stop" : "Send");
             end.setPadding(0, 0, 0, 0);
         } else {

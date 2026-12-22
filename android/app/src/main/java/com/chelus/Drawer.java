@@ -1,9 +1,10 @@
 package com.chelus;
 
 import android.content.Context;
-import android.graphics.drawable.ColorDrawable;
+import android.content.res.ColorStateList;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
@@ -12,13 +13,11 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.AbsListView;
-import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.chelus.link.Chelus;
@@ -29,25 +28,54 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 
-/** Past conversations, with a search through everything said in them. */
+/**
+ * The sidebar: who this is, the places Chelus has, and past conversations with a search through
+ * everything said in them.
+ */
 final class Drawer extends FrameLayout {
+
+    /** Where the sidebar can take you. CHELUS is the page behind the avatar. */
+    enum Place {
+        CHAT("Chat", R.drawable.ic_chat),
+        TERMINAL("Terminal", R.drawable.ic_terminal),
+        FILES("Files", R.drawable.ic_folder),
+        MEMORY("Memory", R.drawable.ic_memory),
+        NOTES("Notes", R.drawable.ic_note),
+        SKILLS("Skills", R.drawable.ic_skill),
+        JOBS("Jobs", R.drawable.ic_job),
+        CHELUS("Chelus", 0);
+
+        final String name;
+        final int icon;
+
+        Place(String name, int icon) {
+            this.name = name;
+            this.icon = icon;
+        }
+    }
+
+    interface Acts {
+        void go(Place place);
+    }
 
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FULL = ViewGroup.LayoutParams.MATCH_PARENT;
 
     private final Look look;
     private final Chelus chelus;
+    private final Acts acts;
     private final View shade;
-    private final LinearLayout panel;
+    private final LinearLayout panel, places, rows;
+    private final ScrollView scroll;
+    private final TextView status, none;
     private final EditText find;
-    private final TextView none;
-    private final List<Chelus.Row> rows = new ArrayList<>();
-    private final Rows list = new Rows();
+    private final List<Chelus.Row> found = new ArrayList<>();
     private boolean open;
 
-    Drawer(Context c, Look look, Chelus chelus) {
+    Drawer(Context c, Look look, Chelus chelus, Acts acts) {
         super(c);
         this.look = look;
         this.chelus = chelus;
+        this.acts = acts;
         setVisibility(GONE);
 
         shade = new View(c);
@@ -64,18 +92,33 @@ final class Drawer extends FrameLayout {
         int wide = Math.min(look.px(300), getResources().getDisplayMetrics().widthPixels - look.px(56));
         addView(panel, new LayoutParams(wide, FULL, Gravity.LEFT));
 
-        TextView title = look.title("Conversations", 22, look.title);
-        title.setPadding(look.px(12), 0, look.px(12), look.px(8));
-        panel.addView(title);
+        LinearLayout me = new LinearLayout(c);
+        me.setGravity(Gravity.CENTER_VERTICAL);
+        me.setPadding(look.px(8), look.px(4), look.px(8), look.px(10));
+        me.setBackground(look.press(look.box(0, 0, 14), look.bg));
+        me.setContentDescription("About Chelus");
+        me.setOnClickListener(v -> go(Place.CHELUS));
+        Look.role(me, "android.widget.Button");
+        ImageView face = new ImageView(c);
+        face.setImageBitmap(com.chelus.ui.Face.get(c));
+        face.setBackground(look.box(0xFF000000, look.ring, 24));
+        face.setPadding(look.px(5), look.px(5), look.px(5), look.px(5));
+        me.addView(face, new LinearLayout.LayoutParams(look.px(48), look.px(48)));
+        LinearLayout words = new LinearLayout(c);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(look.px(12), 0, 0, 0);
+        words.addView(look.title("Chelus", 22, look.title));
+        status = look.text("", 12, look.mute);
+        words.addView(status, new LinearLayout.LayoutParams(FULL, WRAP));
+        me.addView(words, new LinearLayout.LayoutParams(0, WRAP, 1));
+        me.addView(icon(R.drawable.ic_right, look.mute), new LinearLayout.LayoutParams(look.px(16), look.px(16)));
+        panel.addView(me, new LinearLayout.LayoutParams(FULL, WRAP));
 
         LinearLayout search = new LinearLayout(c);
         search.setGravity(Gravity.CENTER_VERTICAL);
-        search.setBackground(look.box(0, look.rule, 9));
-        search.setPadding(look.px(10), 0, look.px(10), 0);
-        ImageView glass = new ImageView(c);
-        glass.setImageResource(R.drawable.ic_search);
-        glass.setImageTintList(android.content.res.ColorStateList.valueOf(look.mute));
-        search.addView(glass, new LinearLayout.LayoutParams(look.px(17), look.px(17)));
+        search.setBackground(look.box(look.card, look.rule, 20));
+        search.setPadding(look.px(12), 0, look.px(12), 0);
+        search.addView(icon(R.drawable.ic_search, look.mute), new LinearLayout.LayoutParams(look.px(17), look.px(17)));
         find = new EditText(c);
         find.setBackground(null);
         find.setHint("Search everything said");
@@ -99,28 +142,39 @@ final class Drawer extends FrameLayout {
         sl.setMargins(look.px(4), 0, look.px(4), look.px(6));
         panel.addView(search, sl);
 
-        FrameLayout middle = new FrameLayout(c);
-        ListView view = new ListView(c);
-        view.setDivider(new ColorDrawable(0));
-        view.setDividerHeight(look.px(1));
-        view.setSelector(new ColorDrawable(0));
-        view.setVerticalScrollBarEnabled(false);
-        view.setAdapter(list);
-        view.setOnItemClickListener((p, v, i, id) -> {
-            chelus.openChat(rows.get(i).id);
-            close();
-        });
-        middle.addView(view, new LayoutParams(FULL, FULL));
+        LinearLayout middle = new LinearLayout(c);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        places = new LinearLayout(c);
+        places.setOrientation(LinearLayout.VERTICAL);
+        for (Place p : Place.values()) {
+            if (p == Place.CHELUS) continue;
+            places.addView(place(p), new LinearLayout.LayoutParams(FULL, WRAP));
+        }
+        View line = new View(c);
+        line.setBackgroundColor(look.rule);
+        LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(FULL, Math.max(1, look.px(1)));
+        ll.setMargins(look.px(12), look.px(8), look.px(12), 0);
+        places.addView(line, ll);
+        middle.addView(places);
+        TextView label = look.text("Conversations", 12, look.mute);
+        label.setTypeface(Look.MEDIUM);
+        label.setPadding(look.px(12), look.px(12), look.px(12), look.px(6));
+        middle.addView(label);
+        rows = new LinearLayout(c);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        middle.addView(rows);
         none = look.prose("", 13, look.mute);
-        none.setPadding(look.px(12), look.px(8), look.px(12), 0);
-        middle.addView(none, new LayoutParams(FULL, WRAP));
-        view.setEmptyView(none);
-        panel.addView(middle, new LinearLayout.LayoutParams(FULL, 0, 1));
+        none.setPadding(look.px(12), look.px(4), look.px(12), 0);
+        middle.addView(none);
+        scroll = new ScrollView(c);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(middle, new LayoutParams(FULL, WRAP));
+        panel.addView(scroll, new LinearLayout.LayoutParams(FULL, 0, 1));
 
         TextView fresh = look.mainButton("New conversation");
         fresh.setOnClickListener(v -> {
             chelus.newChat();
-            close();
+            go(Place.CHAT);
         });
         LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(FULL, look.px(44));
         fl.setMargins(look.px(4), look.px(4), look.px(4), 0);
@@ -129,12 +183,49 @@ final class Drawer extends FrameLayout {
 
     private final Runnable searchNow = this::load;
 
+    private ImageView icon(int res, int color) {
+        ImageView v = new ImageView(getContext());
+        v.setImageResource(res);
+        v.setImageTintList(ColorStateList.valueOf(color));
+        return v;
+    }
+
+    private View place(Place p) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(look.px(44));
+        row.setPadding(look.px(14), 0, look.px(12), 0);
+        row.setTag(p);
+        row.addView(icon(p.icon, look.ink), new LinearLayout.LayoutParams(look.px(20), look.px(20)));
+        TextView t = look.text(p.name, 15, look.ink);
+        t.setPadding(look.px(14), 0, 0, 0);
+        row.addView(t);
+        row.setOnClickListener(v -> go(p));
+        Look.role(row, "android.widget.Button");
+        return row;
+    }
+
+    private void go(Place p) {
+        close();
+        acts.go(p);
+    }
+
     boolean isOpen() { return open; }
 
-    void open() {
+    /** @param here the place that is on screen, which gets the maroon wash. */
+    void open(Place here) {
         if (open) return;
         open = true;
+        for (int i = 0; i < places.getChildCount(); i++) {
+            View row = places.getChildAt(i);
+            if (row.getTag() == null) continue;
+            boolean on = row.getTag() == here;
+            row.setBackground(look.press(look.box(on ? look.tint : 0, 0, 14), look.bg));
+            row.setSelected(on);
+        }
         if (find.length() > 0) find.setText("");
+        places.setVisibility(VISIBLE);
+        scroll.scrollTo(0, 0);
         load();
         setVisibility(VISIBLE);
         shade.setAlpha(0);
@@ -153,53 +244,63 @@ final class Drawer extends FrameLayout {
                 .withEndAction(() -> { if (!open) setVisibility(GONE); }).start();
     }
 
+    void status(String now) { status.setText(now); }
+
     /** Conversations can start asking or finish while the drawer is up. */
-    void refresh() { if (open) list.notifyDataSetChanged(); }
+    void refresh() {
+        if (!open) return;
+        for (int i = 0; i < found.size() && i < rows.getChildCount(); i++) dress((LinearLayout) rows.getChildAt(i), found.get(i));
+    }
 
     private void load() {
         String q = find.getText().toString().trim();
         chelus.chats(q, got -> {
-            rows.clear();
-            rows.addAll(got);
+            // While searching, the hits go right under the field.
+            places.setVisibility(q.isEmpty() ? VISIBLE : GONE);
+            found.clear();
+            found.addAll(got);
+            rows.removeAllViews();
+            for (Chelus.Row r : found) rows.addView(row(r));
             none.setText(q.isEmpty() ? "Nothing here yet." : "Nobody said \u201c" + q + "\u201d.");
-            list.notifyDataSetChanged();
+            none.setVisibility(found.isEmpty() ? VISIBLE : GONE);
         });
     }
 
-    private final class Rows extends BaseAdapter {
-        @Override public int getCount() { return rows.size(); }
-        @Override public Object getItem(int i) { return rows.get(i); }
-        @Override public long getItemId(int i) { return rows.get(i).id; }
+    private View row(Chelus.Row r) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(look.px(50));
+        row.setPadding(look.px(14), look.px(8), look.px(12), look.px(8));
+        TextView t = look.text("", 14, look.ink), u = look.text("", 12, look.mute);
+        t.setSingleLine();
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        u.setSingleLine();
+        u.setEllipsize(TextUtils.TruncateAt.END);
+        u.setPadding(0, look.px(3), 0, 0);
+        row.addView(t);
+        row.addView(u);
+        row.setOnClickListener(v -> {
+            chelus.openChat(r.id);
+            go(Place.CHAT);
+        });
+        Look.role(row, "android.widget.Button");
+        dress(row, r);
+        return row;
+    }
 
-        @Override
-        public View getView(int i, View old, ViewGroup parent) {
-            LinearLayout row = (LinearLayout) old;
-            if (row == null) {
-                row = new LinearLayout(getContext());
-                row.setOrientation(LinearLayout.VERTICAL);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setMinimumHeight(look.px(50));
-                row.setPadding(look.px(12), look.px(8), look.px(12), look.px(8));
-                row.setLayoutParams(new AbsListView.LayoutParams(FULL, WRAP));
-                TextView t = look.text("", 14, look.ink), u = look.text("", 12, look.mute);
-                t.setSingleLine();
-                t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                u.setSingleLine();
-                u.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                u.setPadding(0, look.px(3), 0, 0);
-                row.addView(t);
-                row.addView(u);
-            }
-            Chelus.Row r = rows.get(i);
-            boolean here = r.id == chelus.open.id, asks = chelus.asking(r.id);
-            row.setBackground(look.press(look.box(here ? look.soft : 0, 0, 8), look.bg));
-            ((TextView) row.getChildAt(0)).setText(r.title);
-            TextView under = (TextView) row.getChildAt(1);
-            under.setText(asks ? "Needs an OK" : chelus.busy(r.id) ? "Working"
-                    : r.snippet.isEmpty() ? when(getContext(), r.updated) : r.snippet);
-            under.setTextColor(asks ? look.bad : look.mute);
-            return row;
+    private void dress(LinearLayout row, Chelus.Row r) {
+        boolean here = r.id == chelus.open.id, asks = chelus.asking(r.id);
+        // A new background on every streamed word would cut the press ripple short.
+        if (row.getTag() == null || (Boolean) row.getTag() != here) {
+            row.setTag(here);
+            row.setBackground(look.press(look.box(here ? look.soft : 0, 0, 14), look.bg));
         }
+        ((TextView) row.getChildAt(0)).setText(r.title);
+        TextView under = (TextView) row.getChildAt(1);
+        under.setText(asks ? "Needs an OK" : chelus.busy(r.id) ? "Working"
+                : r.snippet.isEmpty() ? when(getContext(), r.updated) : r.snippet);
+        under.setTextColor(asks ? look.bad : look.mute);
     }
 
     /** "3:00 PM" today, then "Yesterday", "Friday" within the week, then "Dec 14". */

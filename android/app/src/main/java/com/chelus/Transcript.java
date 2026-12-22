@@ -28,6 +28,9 @@ final class Transcript extends ListView {
     interface Acts {
         void retry();
 
+        /** The trouble is with the model or the account. */
+        void setup();
+
         void held(Conversation.Item item);
     }
 
@@ -241,6 +244,7 @@ final class Transcript extends ListView {
     private final class Trouble extends Row {
         private final TextView text = look.prose("", 15, look.bad);
         private final TextView again = look.plainButton("Try again");
+        private final TextView setup = look.plainButton("Model settings");
 
         Trouble() {
             addView(text);
@@ -248,6 +252,10 @@ final class Transcript extends ListView {
             l.topMargin = look.px(4);
             addView(again, l);
             again.setOnClickListener(v -> acts.retry());
+            LayoutParams m = new LayoutParams(WRAP, look.px(44));
+            m.topMargin = look.px(4);
+            addView(setup, m);
+            setup.setOnClickListener(v -> acts.setup());
         }
 
         @Override
@@ -255,6 +263,9 @@ final class Transcript extends ListView {
             text.setText(it.problem.message);
             text.setTextColor(it.waiting ? look.mute : look.bad);
             again.setVisibility(last ? VISIBLE : GONE);
+            String type = it.problem.type;
+            setup.setVisibility(last && (type.equals("signed_out") || type.equals("key_rejected")
+                    || type.equals("no_credit") || type.equals("provider_refused")) ? VISIBLE : GONE);
             count();
         }
 

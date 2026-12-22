@@ -3,10 +3,13 @@ package com.chelus;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -145,6 +148,31 @@ final class Shelf extends FrameLayout {
     boolean stale(int ticket) { return ticket != drawn; }
 
     void clear() { list.removeAllViews(); }
+
+    /** Draws this page again if it's the one on top. */
+    void redraw(Page page) {
+        if (!stack.isEmpty() && stack.get(stack.size() - 1).page == page) draw();
+    }
+
+    /** A box to type in. What is in it is never saved with the screen's state. */
+    EditText field(String hint, String already, int type) {
+        EditText e = new EditText(getContext());
+        e.setSaveEnabled(false);
+        e.setInputType(type);
+        e.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        e.setHint(hint);
+        e.setText(already);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        e.setTextColor(look.ink);
+        e.setHintTextColor(look.mute);
+        e.setBackground(look.box(look.card, look.rule, 16));
+        e.setPadding(look.px(14), look.px(10), look.px(14), look.px(10));
+        e.setMinHeight(look.px(48));
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, WRAP);
+        l.setMargins(look.px(2), look.px(8), look.px(2), 0);
+        list.addView(e, l);
+        return e;
+    }
 
     /** A line to tap, or just to read when tap is null. */
     void row(int icon, String name, String under, Runnable tap) {

@@ -29,8 +29,8 @@ import java.util.List;
 final class Composer extends LinearLayout {
 
     interface Acts {
-        /** Screen is what the terminal shows, or null. */
-        void send(String text, List<String> files, String screen);
+        /** Screen is what the terminal shows, or null. False keeps what was typed where it is. */
+        boolean send(String text, List<String> files, String screen);
 
         void stop();
 
@@ -168,12 +168,12 @@ final class Composer extends LinearLayout {
         if (!hasSomething()) return;
         String t = text.getText().toString().trim();
         List<String> f = new ArrayList<>(files);
+        if (!acts.send(t, f, screen)) return;
         text.setText("");
-        String s = screen;
         files.clear();
         screen = null;
         chips();
-        acts.send(t, f, s);
+        dress();
     }
 
     private void dress() {

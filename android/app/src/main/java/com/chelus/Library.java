@@ -13,6 +13,10 @@ import java.util.List;
  */
 final class Library {
 
+    /** Nothing wakes a sleeping phone for a job yet, so the pages say what to expect. */
+    private static final String ASLEEP = "Jobs run while Chelus is open and the phone is awake. Waking it for them "
+            + "isn't built yet.";
+
     private final Context c;
     private final Chelus chelus;
 
@@ -54,16 +58,17 @@ final class Library {
     Shelf.Page jobs() {
         return list("job.list", "No jobs yet. Ask Chelus in chat to do something on a schedule.", (on, kept) -> {
             for (Kept k : kept) on.row(R.drawable.ic_job, k.title, k.under, () -> on.push(k.title, job(k)));
+            on.note(ASLEEP);
         });
     }
 
     private Shelf.Page job(Kept k) {
         return on -> {
-            sample(on);
             on.note(k.under);
             if (k.at > 0) on.note("Next run: " + Drawer.when(c, k.at));
             on.card(k.body);
             on.note("To change or remove a job, ask Chelus in chat.");
+            on.note(ASLEEP);
         };
     }
 
@@ -73,13 +78,11 @@ final class Library {
 
     private Shelf.Page list(String method, String none, Draw draw) {
         return on -> {
-            sample(on);
             on.note("Asking Chelus\u2026");
             int ticket = on.ticket();
             chelus.list(method, (kept, problem) -> {
                 if (on.stale(ticket)) return;
                 on.clear();
-                sample(on);
                 if (kept == null) on.note(problem.message);
                 else if (kept.isEmpty()) on.note(none);
                 else draw.on(on, kept);
@@ -89,7 +92,6 @@ final class Library {
 
     private Shelf.Page text(String method, String name) {
         return on -> {
-            sample(on);
             int ticket = on.ticket();
             chelus.read(method, name, (words, problem) -> {
                 if (on.stale(ticket)) return;
@@ -97,10 +99,6 @@ final class Library {
                 else on.markdown(withoutHeader(words));
             });
         };
-    }
-
-    private void sample(Shelf on) {
-        if (chelus.standIn) on.note("Made up by the stand-in. This is not your data.");
     }
 
     /** A skill or note may open with settings between two lines of dashes. Those aren't reading matter. */

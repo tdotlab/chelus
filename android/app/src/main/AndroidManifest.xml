@@ -3,6 +3,9 @@
 
     <!-- For the terminal and Chelus. Programs they run have the app's own permissions. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- So a turn isn't cut off by switching apps or by the screen going dark. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Android 11 and later hide other apps from us unless we say what we look for. -->
     <queries>
@@ -35,5 +38,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".Keep"
+            android:exported="false" />
     </application>
 </manifest>

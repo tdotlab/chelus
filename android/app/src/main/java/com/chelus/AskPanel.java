@@ -45,7 +45,7 @@ final class AskPanel extends FrameLayout {
 
     /** Null puts it away. */
     @SuppressWarnings("deprecation") // The replacement needs a pane title that older screen readers skip.
-    void show(Conversation.Ask now, boolean standIn) {
+    void show(Conversation.Ask now) {
         if (now == ask) return;
         ask = now;
         removeAllViews();
@@ -60,14 +60,14 @@ final class AskPanel extends FrameLayout {
         h.topMargin = -look.px(23);
         h.setMarginEnd(look.px(26));
         addView(head, h);
-        addView(body(now, standIn), new LayoutParams(FULL, WRAP));
+        addView(body(now), new LayoutParams(FULL, WRAP));
         setTranslationY(look.px(60));
         setAlpha(0);
         animate().translationY(0).alpha(1).setDuration(160).start();
         announceForAccessibility("Chelus needs an OK. " + now.title);
     }
 
-    private View body(Conversation.Ask a, boolean standIn) {
+    private View body(Conversation.Ask a) {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable g = look.box(look.fill, 0, 0);
@@ -133,13 +133,6 @@ final class AskPanel extends FrameLayout {
             why.setPadding(0, look.px(8), 0, 0);
             box.addView(why);
         }
-        if (standIn) {
-            TextView act = look.prose("This is acted out. Nothing on your phone changes either way.", 12, look.on);
-            act.setAlpha(.8f);
-            act.setPadding(0, look.px(6), 0, 0);
-            box.addView(act);
-        }
-
         // Only what Chelus offers. Its own names for the lasting ones are kept for tools this app
         // doesn't know, since "session" and "always" then mean something else.
         boolean known = a.tool.equals("run_shell") || a.tool.equals("write_file") || a.tool.equals("edit_file");

@@ -66,9 +66,8 @@ public class LinkTest {
     private Conversation.Item last() { return chelus.open.items.get(chelus.open.items.size() - 1); }
 
     @Test
-    public void helloSaysItIsAStandInAndOpensAnEmptyConversation() {
+    public void helloOpensAnEmptyConversation() {
         assertTrue(chelus.connected);
-        assertTrue(chelus.standIn);
         assertTrue(chelus.open.items.isEmpty());
         assertNull(chelus.open.turn);
     }

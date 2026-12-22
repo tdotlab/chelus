@@ -22,7 +22,7 @@ import android.widget.Toast;
 
 import com.chelus.link.Chelus;
 import com.chelus.link.Conversation;
-import com.chelus.link.StandIn;
+import com.chelus.term.Base;
 import com.chelus.term.Shell;
 import com.chelus.ui.Look;
 import com.chelus.ui.Prose;
@@ -52,7 +52,13 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     private Shelf shelf;
     private Files files;
     private Library library;
-    private View chat, empty;
+    private ModelPages models;
+    private View chat;
+    private ScrollView empty;
+    private LinearLayout emptyIn;
+    /** What the empty screen last showed. */
+    private String emptyShows = "";
+    private Base base;
     private TerminalPane terminal;
     private Shell shell;
     private Transcript transcript;
@@ -72,6 +78,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         look = new Look(this);
         chelus = ((App) getApplication()).chelus();
         shell = ((App) getApplication()).shell();
+        base = ((App) getApplication()).base();
 
         root = new FrameLayout(this);
         root.setBackgroundColor(look.bg);
@@ -97,6 +104,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
                 Look.setDark(MainActivity.this, dark);
                 recreate();
             }
+
+            @Override public void model() { openModel(); }
         });
         root.addView(inside);
         shelf = new Shelf(this, look, this::covered);
@@ -107,6 +116,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             composer.addFile(path);
         });
         library = new Library(this, chelus);
+        models = new ModelPages(this, look, chelus, shelf);
         drawer = new Drawer(this, look, chelus, this::go);
         root.addView(drawer);
         sheet = new Sheet(this, look);
@@ -122,8 +132,18 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         }
         showTerminal(onTerminal);
         chelus.watch(this);
+        base.watch(baseMoved);
         update();
         transcript.toEnd();
+    }
+
+    private final Runnable baseMoved = this::changed;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // Android may have ended Chelus while the app was away.
+        chelus.restart(false);
     }
 
     @Override
@@ -138,6 +158,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     @Override
     protected void onDestroy() {
         chelus.unwatch(this);
+        base.unwatch(baseMoved);
         terminal.gone();
         super.onDestroy();
     }
@@ -162,19 +183,18 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         transcript = new Transcript(this, look, chelus, shell, new Transcript.Acts() {
             @Override public void retry() { chelus.retry(); }
 
+            @Override public void setup() { openModel(); }
+
             @Override public void held(Conversation.Item it) { hold(it); }
         });
         talk.addView(transcript, new FrameLayout.LayoutParams(FULL, FULL));
-        talk.addView(empty = empty(), new FrameLayout.LayoutParams(FULL, FULL));
+        talk.addView(empty(), new FrameLayout.LayoutParams(FULL, FULL));
         c.addView(talk, new LinearLayout.LayoutParams(FULL, 0, 1));
         ask = new AskPanel(this, look, (a, choice) -> chelus.answer(a, choice));
         c.addView(ask, new LinearLayout.LayoutParams(FULL, WRAP));
         composer = new Composer(this, look, speech().resolveActivity(getPackageManager()) != null, new Composer.Acts() {
             @Override
-            public void send(String text, List<String> files, String screen) {
-                chelus.send(text, files, screen);
-                transcript.toEnd();
-            }
+            public boolean send(String text, List<String> files, String screen) { return say(text, files, screen); }
 
             @Override public void stop() { chelus.stopTurn(); }
 
@@ -186,37 +206,84 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         return c;
     }
 
-    /** What an empty conversation says while the stand-in is on the other end. */
-    private View empty() {
-        ScrollView s = new ScrollView(this);
-        s.setFillViewport(true);
-        s.setVerticalScrollBarEnabled(false);
-        LinearLayout in = new LinearLayout(this);
-        in.setOrientation(LinearLayout.VERTICAL);
-        in.setGravity(Gravity.BOTTOM);
-        in.setPadding(look.px(16), look.px(8), look.px(16), look.px(12));
-        in.addView(look.title("This isn't Chelus yet", 22, look.title));
-        TextView why = look.prose("It's a stand-in that plays a few scenes, so you can try the app before the real one is "
-                + "wired in. It can't think, go online or change anything on your phone.", 15, look.ink);
-        why.setPadding(0, look.px(8), 0, look.px(8));
-        in.addView(why);
-        for (String scene : StandIn.SCENES) {
-            TextView t = look.plainButton(scene);
-            t.setTypeface(Look.SANS);
-            t.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-            t.setOnClickListener(v -> {
-                chelus.send(scene, Collections.emptyList());
-                transcript.toEnd();
-            });
-            in.addView(t, new LinearLayout.LayoutParams(FULL, WRAP));
+    /** Sends a message, or says why it can't go yet and leaves it where it was typed. */
+    private boolean say(String text, List<String> files, String screen) {
+        if (!chelus.connected) {
+            chelus.restart(false);
+            Toast.makeText(this, "Chelus is still starting", Toast.LENGTH_SHORT).show();
+            return false;
         }
-        s.addView(in);
-        return s;
+        if (!chelus.model.ready) {
+            openModel();
+            return false;
+        }
+        chelus.send(text, files, screen);
+        transcript.toEnd();
+        return true;
+    }
+
+    /** What an empty conversation says. */
+    private View empty() {
+        empty = new ScrollView(this);
+        empty.setFillViewport(true);
+        empty.setVerticalScrollBarEnabled(false);
+        emptyIn = new LinearLayout(this);
+        emptyIn.setOrientation(LinearLayout.VERTICAL);
+        emptyIn.setGravity(Gravity.BOTTOM);
+        emptyIn.setPadding(look.px(16), look.px(8), look.px(16), look.px(12));
+        empty.addView(emptyIn);
+        return empty;
+    }
+
+    private static final String[] STARTERS = {
+            "What can you do on this phone?",
+            "What is in my home folder?",
+            "Remember how I like my answers",
+    };
+
+    private void fillEmpty() {
+        boolean unpacking = base.state() == Base.State.UNPACKING;
+        String title, why;
+        if (!chelus.connected) {
+            title = unpacking ? "Setting up" : "Waking up";
+            why = unpacking ? "Unpacking the tools, " + (base.done() >> 20) + " of " + (base.total() >> 20)
+                    + " MB. This happens once." : "";
+        } else if (!chelus.model.ready) {
+            title = "Connect a model";
+            why = "Chelus runs on this phone and thinks with a model you bring: your ChatGPT account or an API key.";
+        } else {
+            title = "What can I do?";
+            why = "I can look around, run commands and change files here. Anything risky waits for your OK.";
+        }
+        String shows = title + why + chelus.connected + chelus.model.ready;
+        if (shows.equals(emptyShows)) return;
+        emptyShows = shows;
+        emptyIn.removeAllViews();
+        emptyIn.addView(look.title(title, 22, look.title));
+        TextView t = look.prose(why, 15, look.ink);
+        t.setPadding(0, look.px(8), 0, look.px(8));
+        emptyIn.addView(t);
+        if (!chelus.connected) return;
+        if (!chelus.model.ready) {
+            TextView set = look.mainButton("Set up");
+            set.setOnClickListener(v -> openModel());
+            emptyIn.addView(set, new LinearLayout.LayoutParams(FULL, WRAP));
+            return;
+        }
+        for (String starter : STARTERS) {
+            TextView b = look.plainButton(starter);
+            b.setTypeface(Look.SANS);
+            b.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            b.setOnClickListener(v -> say(starter, Collections.emptyList(), null));
+            emptyIn.addView(b, new LinearLayout.LayoutParams(FULL, WRAP));
+        }
     }
 
     // ---- Moving around
 
     private void showTerminal(boolean show) {
+        // A sign-in or a key added in the terminal is only read when Chelus starts.
+        if (!show && onTerminal && chelus.connected && !chelus.model.ready && !chelus.holding()) chelus.restart(true);
         onTerminal = show;
         if (show) composer.hideKeyboard();
         chat.setVisibility(show ? View.INVISIBLE : View.VISIBLE);
@@ -234,18 +301,23 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         switch (place) {
             case CHAT: shelf.close(); showTerminal(false); break;
             case TERMINAL: shelf.close(); showTerminal(true); break;
-            case FILES: openPage(place, files.root()); break;
-            case MEMORY: openPage(place, library.memory()); break;
-            case NOTES: openPage(place, library.notes()); break;
-            case SKILLS: openPage(place, library.skills()); break;
-            case JOBS: openPage(place, library.jobs()); break;
+            case FILES: openPage(place.name, files.root()); break;
+            case MEMORY: openPage(place.name, library.memory()); break;
+            case NOTES: openPage(place.name, library.notes()); break;
+            case SKILLS: openPage(place.name, library.skills()); break;
+            case JOBS: openPage(place.name, library.jobs()); break;
             case CHELUS: shelf.close(); openInside(); break;
         }
     }
 
-    private void openPage(Drawer.Place place, Shelf.Page page) {
-        shelf.open(place.name, page);
+    private void openPage(String name, Shelf.Page page) {
+        shelf.open(name, page);
         covered();
+    }
+
+    private void openModel() {
+        composer.hideKeyboard();
+        openPage("Model", models.home());
     }
 
     private void openInside() {
@@ -315,20 +387,24 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         Conversation c = chelus.open;
         boolean asks = c.ask != null, works = c.turn != null;
         String now = now(chelus);
-        String said = chelus.standIn ? "Stand-in: " + now.toLowerCase(java.util.Locale.ROOT).replace("ok", "OK") : now;
-        header.status(said);
-        drawer.status(said);
+        if (!chelus.connected && base.state() == Base.State.UNPACKING) now = "Unpacking";
+        else if (now.equals("Awake") && !chelus.model.ready) now = "No model yet";
+        header.status(now);
+        drawer.status(now);
         // Chelus has no subagents, so there is never anyone to wait for.
         header.avatar.facts(chelus.reaching(), false, chelus.making(), chelus.working());
-        empty.setVisibility(chelus.standIn && c.items.isEmpty() && !works ? View.VISIBLE : View.GONE);
+        boolean blank = c.items.isEmpty() && !works;
+        if (blank) fillEmpty();
+        empty.setVisibility(blank ? View.VISIBLE : View.GONE);
         if (asks && !ask.up()) composer.hideKeyboard();
         boolean was = ask.up();
-        ask.show(c.ask, chelus.standIn);
+        ask.show(c.ask);
         composer.setVisibility(asks ? View.GONE : View.VISIBLE);
         composer.working(works);
         transcript.refresh();
         drawer.refresh();
         if (inside.isOpen()) inside.refresh();
+        if (shelf.isOpen()) models.changed();
         if (was != asks) bars();
     }
 

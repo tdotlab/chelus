@@ -36,6 +36,14 @@ android {
         noCompress 'zip', 'mp4'
     }
 
+    // Chelus is a program that ships named like a library (base/build-chelus.sh), and only a file on
+    // disk can be run, so Android has to unpack the libraries at install.
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
+
     signingConfigs {
         test {
             if (testKey) {
@@ -71,6 +79,23 @@ android {
         disable 'ExpiredTargetSdkVersion', 'OldTargetApi'
         abortOnError true
     }
+}
+
+// An APK without the program in it would install and then have nothing to talk to.
+android.applicationVariants.configureEach { variant ->
+    def libs = fileTree("src/${variant.flavorName}/jniLibs") { include '*/libchelus.so' }
+    variant.packageApplicationProvider.configure {
+        doFirst {
+            if (libs.empty) throw new GradleException("Chelus itself isn't built. Run: base/build-chelus.sh ${variant.flavorName}")
+        }
+    }
+}
+
+// RealChelusTest talks to a Chelus built for this machine, when one is named.
+tasks.withType(Test).configureEach {
+    def chelus = System.getenv('CHELUS_BIN') ?: ''
+    inputs.property 'chelus', chelus
+    if (chelus) inputs.file(chelus)
 }
 
 dependencies {

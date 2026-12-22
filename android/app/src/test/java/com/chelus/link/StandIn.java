@@ -11,16 +11,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Pretends to be Chelus, so the screens can be built and tried before the real one can talk to
- * them. It speaks the same messages over the same link, runs nothing, reads nothing and has no
- * network. It says so in its first answer ("stand_in"), and the app shows that to the person.
+ * A pretend Chelus for tests: it speaks the same messages over the same link and acts out scenes,
+ * so the app's side of the link can be tested on a clock the test turns by hand. Nothing of it
+ * ships in the app. {@link RealChelusTest} runs the real program.
  *
- * Certain words in a message pick a scene: see {@link #SCENES}. Delete this file once the real
- * program is wired in.
+ * Certain words in a message pick a scene: see {@link #SCENES}.
  */
 public final class StandIn implements Link {
 
-    /** What the empty screen offers to send. Each one shows a different part of the app. */
+    /** Each one shows a different part of the app. */
     public static final String[] SCENES = {
             "What's eating my storage?",
             "Write me something long",
@@ -68,9 +67,6 @@ public final class StandIn implements Link {
         this.now = now;
         seed();
     }
-
-    @Override
-    public boolean pretends() { return true; }
 
     @Override
     public void start(Ear ear) { this.ear = ear; }

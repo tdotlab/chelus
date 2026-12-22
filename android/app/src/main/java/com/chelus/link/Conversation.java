@@ -61,7 +61,14 @@ public final class Conversation {
                 change |= s.asked && !s.tool.isEmpty() && !s.tool.equals("run_shell");
             }
             if (now != null) return "Working: " + now.title.replace('\n', ' ');
-            int n = steps.size() - denied;
+            int asking = 0, skipped = 0;
+            for (Step s : steps) {
+                if (s.status.equals("waiting")) asking++;
+                if (s.status.equals("not_run")) skipped++;
+            }
+            if (asking > 0) return "Waiting for your OK";
+            if (skipped == steps.size()) return skipped == 1 ? "One step didn't run" : skipped + " steps didn't run";
+            int n = steps.size() - denied - skipped;
             String thing = change ? "change" : "command";
             if (n == 0) return "You denied " + (denied == 1 ? "one " + thing : denied + " " + thing + "s");
             String line = allowed
@@ -78,7 +85,7 @@ public final class Conversation {
         public String title = "";
         public String summary = "";
         public String tool = "";
-        /** running, done, failed, stopped or denied. */
+        /** running, done, failed, stopped or denied; from history also waiting or not_run. */
         public String status = "running";
         /** It needed an OK. */
         public boolean asked;
@@ -176,6 +183,7 @@ public final class Conversation {
                     break;
                 }
                 case "chelus": add(Kind.CHELUS, "").text = r.optString("text"); break;
+                case "notice": note(r.optString("text")); break;
                 case "step": {
                     Step s = step(r.optString("step"), r.has("approval"));
                     s.title = r.optString("title");
@@ -200,7 +208,15 @@ public final class Conversation {
         return it;
     }
 
-    public void problem(Problem p) { add(Kind.PROBLEM, "").problem = p; }
+    public void problem(Problem p) {
+        // Everything that was waiting reports the same loss; once is enough.
+        Item last = items.isEmpty() ? null : items.get(items.size() - 1);
+        if (p.type.equals("gone") && last != null && last.problem != null && last.problem.type.equals("gone")) return;
+        add(Kind.PROBLEM, "").problem = p;
+    }
+
+    /** A small grey line. */
+    void note(String words) { if (!words.isEmpty()) add(Kind.NOTE, "").text = words; }
 
     /** The turn that chat.send returned. Events about it may have come first. */
     void started(String id) { if (!ended.contains(id)) turn = id; }

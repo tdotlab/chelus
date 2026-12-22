@@ -421,6 +421,24 @@ fn coming_back_ends_the_wait_for_a_lost_connection() {
 }
 
 #[test]
+fn coming_back_while_a_try_is_failing_counts_too() {
+    let mock = Mock::new(|_, n| {
+        if n == 0 { Resp::Stream(vec![words("Hal"), Bit::Wait(700), Bit::Cut]) } else { say(&["Back."]) }
+    });
+    let phone = Phone::with(&mock, "api_max_retries = 5");
+    let mut c = phone.hello();
+    let s = c.session();
+    c.send(s, "Hi");
+    c.event("reply.delta");
+    c.ok("device.wake", json!({}));
+    c.event("turn.waiting");
+    let begun = std::time::Instant::now();
+    assert_eq!(c.event("turn.done")["reply"], "Back.");
+    // The wait would have been 2 to 3 seconds.
+    assert!(begun.elapsed().as_millis() < 1500, "{:?}", begun.elapsed());
+}
+
+#[test]
 fn coming_back_does_not_hurry_a_service_that_asked_for_time() {
     let mock = Mock::new(|_, n| match n {
         0 => Resp::Head(429, "Retry-After: 2\r\nContent-Type: text/plain", "wait".to_string()),
@@ -573,7 +591,7 @@ fn two_conversations_run_side_by_side() {
     let mock = Mock::new(|r, _| {
         let t = r.last();
         if t.contains("first") {
-            Resp::Stream([vec![words("1a "), Bit::Wait(600), words("1b")], end("stop")].concat())
+            Resp::Stream([vec![words("1a "), Bit::Wait(2000), words("1b")], end("stop")].concat())
         } else {
             say(&["2"])
         }

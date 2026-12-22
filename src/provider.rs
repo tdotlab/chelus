@@ -275,6 +275,7 @@ impl ProviderClient {
         let mut attempt = 0usize;
         let mut quiet = true;
         loop {
+            stream::trying();
             let (agent, old) = self.agent();
             let res = match live.as_deref_mut() {
                 Some(l) => self.chat_live(&agent, s, api_key, messages, tools, max_tokens, l),

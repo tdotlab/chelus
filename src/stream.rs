@@ -3,6 +3,7 @@
 //! The request runs on a small helper thread that hands over raw bytes, so a stop never has to wait
 //! for a slow network read. The caller's thread does all the parsing.
 
+use std::cell::Cell;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
@@ -51,9 +52,20 @@ pub fn pause(cancel: &AtomicBool, secs: f64) -> bool {
     wait(cancel, secs, &|| false)
 }
 
-/// Like `pause`, for a lost connection: `wake` ends it early, and the try goes ahead.
+thread_local! {
+    /// `wakes()` when this thread's last try began. Every turn has a thread of its own.
+    static TRIED_AT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A try begins on this thread.
+pub fn trying() {
+    TRIED_AT.set(wakes());
+}
+
+/// Like `pause`, after a try on this thread lost its connection: `wake` ends it early, and the next
+/// try goes ahead. A wake that came while the last try was still failing counts as well.
 pub fn pause_or_wake(cancel: &AtomicBool, secs: f64) -> bool {
-    let before = wakes();
+    let before = TRIED_AT.get();
     wait(cancel, secs, &|| wakes() != before)
 }
 

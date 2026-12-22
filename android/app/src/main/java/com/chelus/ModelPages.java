@@ -9,12 +9,15 @@ import android.widget.EditText;
 import android.widget.Toast;
 
 import com.chelus.link.Chelus;
+import com.chelus.link.Models;
 import com.chelus.ui.Look;
 import com.chelus.ui.Prose;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+
+import java.util.List;
 
 /**
  * Where Chelus gets its thinking from: a ChatGPT sign-in or an API key, and which model. A key is
@@ -74,7 +77,8 @@ final class ModelPages {
         }
         Chelus.Model m = chelus.model;
         if (m.ready) {
-            on.heading(m.name, "Through " + through(m.provider) + (m.reasoning.isEmpty() ? "" : ", reasoning " + m.reasoning));
+            on.heading(m.name, "Through " + through(m.provider) + (m.reasoning.isEmpty() ? ""
+                    : ", reasoning " + Models.level(m.provider, m.reasoning).toLowerCase(java.util.Locale.ROOT)));
             on.button("Choose model or reasoning", () -> on.push("Model", this::models));
         } else {
             on.note("No model yet. Chelus needs one to answer.");
@@ -260,47 +264,37 @@ final class ModelPages {
     private void models(Shelf on) {
         on.note("Asking for the list\u2026");
         int ticket = on.ticket();
-        chelus.call("model.list", new JSONObject(), (r, p) -> {
+        chelus.listModels((r, p) -> {
             if (on.stale(ticket)) return;
             on.clear();
-            if (r == null) {
-                on.note(p.message);
-                return;
-            }
-            String current = r.optString("current"), effort = r.optString("reasoning");
-            JSONArray list = r.optJSONArray("models");
-            JSONArray levels = null;
-            for (int i = 0; list != null && i < list.length(); i++) {
-                JSONObject m = list.optJSONObject(i);
-                if (m != null && m.optString("id").equals(current)) levels = m.optJSONArray("reasoning");
-            }
-            if (levels != null && levels.length() > 0) {
-                on.heading("Reasoning", "Counts from the next message.");
-                for (int i = 0; i < levels.length(); i++) {
-                    String level = levels.optString(i);
-                    on.row(0, (level.equals(effort) ? "\u25cf  " : "\u25cb  ") + level, "", () -> set(on, "reasoning", level));
-                }
-            }
-            on.heading("Model", "");
-            for (int i = 0; list != null && i < list.length() && i < 200; i++) {
-                JSONObject m = list.optJSONObject(i);
-                if (m == null) continue;
-                String id = m.optString("id");
-                on.row(0, (id.equals(current) ? "\u25cf  " : "\u25cb  ") + m.optString("name", id), "", () -> set(on, "model", id));
-            }
+            if (r == null) on.note(p.message);
+            else listed(on);
         });
     }
 
-    private void set(Shelf on, String what, String to) {
-        JSONObject o = new JSONObject();
-        try {
-            o.put(what, to);
-        } catch (JSONException e) {
-            throw new IllegalStateException(e);
+    private void listed(Shelf on) {
+        Models offered = chelus.offered();
+        if (offered == null) return;
+        Chelus.Model now = chelus.model;
+        List<String> levels = offered.levels(now.name);
+        if (!levels.isEmpty()) {
+            on.heading("Reasoning", "Counts from the next message.");
+            for (String level : levels) {
+                on.row(0, dot(level.equals(now.reasoning)) + Models.level(now.provider, level), "", () -> set(on, null, level));
+            }
         }
-        chelus.call("model.set", o, (r, p) -> {
+        on.heading("Model", "");
+        for (Models.One m : offered.all.subList(0, Math.min(200, offered.all.size()))) {
+            on.row(0, dot(m.id.equals(now.name)) + m.name, "", () -> set(on, m.id, null));
+        }
+    }
+
+    private static String dot(boolean on) { return on ? "\u25cf  " : "\u25cb  "; }
+
+    private void set(Shelf on, String model, String reasoning) {
+        chelus.choose(model, reasoning, (r, p) -> {
             if (p != null) toast(p.message);
-            else on.swap("Model", this::models);
+            else on.swap("Model", this::listed);
         });
     }
 

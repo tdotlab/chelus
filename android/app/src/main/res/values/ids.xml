@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <item name="composer_model" type="id" />
     <item name="composer_text" type="id" />
 </resources>

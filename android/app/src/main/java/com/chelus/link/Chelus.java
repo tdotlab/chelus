@@ -148,6 +148,8 @@ public final class Chelus implements Link.Ear {
     public Conversation open = new Conversation(0);
     public String version = "";
     public Model model = new Model();
+    /** The models last listed, or null when nobody asked since the service changed. */
+    private Models offered;
     /** The sign-in under way or last tried, or null. */
     public SignIn signIn;
     public boolean connected;
@@ -416,6 +418,30 @@ public final class Chelus implements Link.Ear {
             a.got(r, p);
             tell();
         });
+    }
+
+    /** The models last listed for the service in use, or null. */
+    public Models offered() { return offered != null && offered.provider.equals(model.provider) ? offered : null; }
+
+    /** Asks which models there are. {@link #offered()} then has them. */
+    public void listModels(Answer a) {
+        String provider = model.provider;
+        call("model.list", new JSONObject(), (r, p) -> {
+            if (r != null) offered = new Models(provider, r);
+            a.got(r, p);
+        });
+    }
+
+    /** Changes the model, the reasoning level or both. Null leaves one as it is. */
+    public void choose(String name, String reasoning, Answer a) {
+        JSONObject o = new JSONObject();
+        try {
+            if (name != null) o.put("model", name);
+            if (reasoning != null) o.put("reasoning", reasoning);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        call("model.set", o, a);
     }
 
     /** Starts a ChatGPT sign-in. {@link #signIn} then holds the code, and later how it went. */

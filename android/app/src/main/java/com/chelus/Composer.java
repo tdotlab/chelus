@@ -37,6 +37,8 @@ final class Composer extends LinearLayout {
         void attach();
 
         void dictate();
+
+        void model();
     }
 
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FULL = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -47,6 +49,7 @@ final class Composer extends LinearLayout {
     private final EditText text;
     private final ImageView end;
     private final LinearLayout chips;
+    private final TextView model;
     private final View strip;
     private final List<String> files = new ArrayList<>();
     private boolean working;
@@ -73,13 +76,6 @@ final class Composer extends LinearLayout {
         strip = s;
         box.addView(s, new LayoutParams(FULL, WRAP));
 
-        LinearLayout row = new LinearLayout(c);
-        row.setGravity(Gravity.BOTTOM);
-        row.setPadding(look.px(4), look.px(3), look.px(3), look.px(3));
-        ImageView plus = look.icon(R.drawable.ic_add, "Attach a file or photo", look.ink);
-        plus.setOnClickListener(v -> acts.attach());
-        row.addView(plus, new LayoutParams(look.px(44), look.px(44)));
-
         text = new EditText(c);
         text.setId(R.id.composer_text);
         text.setBackground(null);
@@ -93,7 +89,7 @@ final class Composer extends LinearLayout {
         text.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         text.setMaxLines(6);
         text.setMinHeight(look.px(44));
-        text.setPadding(0, look.px(11), 0, look.px(11));
+        text.setPadding(look.px(16), look.px(13), look.px(16), look.px(5));
         text.setGravity(Gravity.CENTER_VERTICAL);
         text.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) {}
@@ -105,7 +101,32 @@ final class Composer extends LinearLayout {
             if (e.getAction() == KeyEvent.ACTION_DOWN && !working) send();
             return true;
         });
-        row.addView(text, new LayoutParams(0, WRAP, 1));
+        box.addView(text, new LayoutParams(FULL, WRAP));
+
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(look.px(4), 0, look.px(3), look.px(3));
+        ImageView plus = look.icon(R.drawable.ic_add, "Attach a file or photo", look.ink);
+        plus.setOnClickListener(v -> acts.attach());
+        row.addView(plus, new LayoutParams(look.px(44), look.px(44)));
+
+        model = look.button("", look.soft, 0, look.ink);
+        model.setId(R.id.composer_model);
+        model.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        model.setSingleLine();
+        model.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        model.setPadding(look.px(11), 0, look.px(7), 0);
+        android.graphics.drawable.Drawable down = c.getDrawable(R.drawable.ic_down).mutate();
+        down.setTint(look.mute);
+        down.setBounds(0, 0, look.px(15), look.px(15));
+        model.setCompoundDrawablesRelative(null, null, down, null);
+        model.setCompoundDrawablePadding(look.px(3));
+        model.setVisibility(GONE);
+        model.setOnClickListener(v -> acts.model());
+        // The pill is as wide as its words, up to all the room there is.
+        FrameLayout room = new FrameLayout(c);
+        room.addView(model, new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_VERTICAL | Gravity.START));
+        row.addView(room, new LayoutParams(0, WRAP, 1));
 
         end = new ImageView(c);
         end.setScaleType(ImageView.ScaleType.CENTER);
@@ -123,6 +144,14 @@ final class Composer extends LinearLayout {
         box.addView(row, new LayoutParams(FULL, WRAP));
         addView(box, new LayoutParams(FULL, WRAP));
         dress();
+    }
+
+    /** The model and its reasoning. Empty while that isn't known. */
+    void model(String label, boolean ready) {
+        model.setVisibility(label.isEmpty() ? GONE : VISIBLE);
+        if (label.contentEquals(model.getText())) return;
+        model.setText(label);
+        model.setContentDescription(ready ? "Model and reasoning: " + label : label);
     }
 
     void working(boolean w) {

@@ -22,6 +22,7 @@ import android.widget.Toast;
 
 import com.chelus.link.Chelus;
 import com.chelus.link.Conversation;
+import com.chelus.link.Models;
 import com.chelus.term.Base;
 import com.chelus.term.Shell;
 import com.chelus.ui.Look;
@@ -207,6 +208,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             @Override public void attach() { pickFiles(); }
 
             @Override public void dictate() { listen(); }
+
+            @Override public void model() { pickModel(); }
         });
         c.addView(composer, new LinearLayout.LayoutParams(FULL, WRAP));
         return c;
@@ -407,6 +410,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         ask.show(c.ask);
         composer.setVisibility(asks ? View.GONE : View.VISIBLE);
         composer.working(works);
+        boolean ready = chelus.model.ready;
+        composer.model(chelus.model.name.isEmpty() ? "" : ready ? Models.label(chelus.model, chelus.offered()) : "Set up a model", ready);
         transcript.refresh();
         drawer.refresh();
         if (inside.isOpen()) inside.refresh();
@@ -423,9 +428,66 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         return chelus.working() ? "Working" : "Awake";
     }
 
+    // ---- The model, from the message box
+
+    private static final int MODELS_HERE = 40;
+
+    /** Opens at once with what is known, and fills in the list when it comes. */
+    private void pickModel() {
+        if (!chelus.connected) return;
+        if (!chelus.model.ready) {
+            openModel();
+            return;
+        }
+        composer.hideKeyboard();
+        modelSheet(chelus.offered() == null ? "Asking for the list\u2026" : "");
+        chelus.listModels((r, p) -> {
+            // The person may have picked, closed it or opened something else meanwhile.
+            if (sheet.isOpen() && sheetIsModels) modelSheet(p == null ? "" : p.message);
+        });
+    }
+
+    private boolean sheetIsModels;
+
+    private void modelSheet(String note) {
+        Models offered = chelus.offered();
+        Chelus.Model now = chelus.model;
+        sheet.clear();
+        if (offered != null) {
+            List<String> levels = offered.levels(now.name), names = new ArrayList<>();
+            for (String l : levels) names.add(Models.level(now.provider, l));
+            if (!levels.isEmpty()) {
+                sheet.heading("Reasoning");
+                sheet.options(names, levels.indexOf(now.reasoning), i -> choose(null, levels.get(i)));
+            }
+        }
+        sheet.heading("Model");
+        int shown = 0;
+        if (offered == null) sheet.option(now.name, true, () -> {});
+        else for (Models.One m : offered.all) {
+            boolean holds = m.id.equals(now.name);
+            // A long list keeps the one in use, wherever it stands.
+            if (!holds && shown >= MODELS_HERE) continue;
+            sheet.option(m.name, holds, () -> choose(m.id, null));
+            shown++;
+        }
+        if (!note.isEmpty()) sheet.note(note);
+        sheet.choice(offered != null && offered.all.size() > shown ? "All " + offered.all.size() + " models" : "Model settings",
+                this::openModel);
+        sheet.show();
+        sheetIsModels = true;
+    }
+
+    private void choose(String model, String reasoning) {
+        chelus.choose(model, reasoning, (r, p) -> {
+            if (p != null) Toast.makeText(this, p.message, Toast.LENGTH_SHORT).show();
+        });
+    }
+
     // ---- Holding a message
 
     private void hold(Conversation.Item it) {
+        sheetIsModels = false;
         sheet.open(
                 "Copy", (Runnable) () -> Prose.copy(this, it.text),
                 "Select text", (Runnable) () -> openMessage(it.text),

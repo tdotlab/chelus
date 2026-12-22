@@ -34,6 +34,8 @@ fn chatgpt(polls_before_yes: usize) -> Mock {
             { "slug": "gpt-hidden", "visibility": "hide" },
             { "slug": "gpt-small", "display_name": "GPT Small", "default_reasoning_level": "low",
               "supported_reasoning_levels": [{ "effort": "low" }, { "effort": "high" }] },
+            { "slug": "gpt-large", "display_name": "GPT Large", "default_reasoning_level": "medium",
+              "supported_reasoning_levels": [{ "effort": "medium" }, { "effort": "xhigh" }, { "effort": "unheard-of" }] },
         ] })),
         _ => {
             let ev = |v: Value| Bit::Say(format!("event: x\ndata: {v}\n\n"));
@@ -72,7 +74,10 @@ fn signing_in_with_chatgpt_ends_in_a_streamed_reply() {
     assert_eq!((done["state"].as_str(), done["plan"].as_str(), done["email"].as_str()), (Some("done"), Some("plus"), Some("someone@example.com")));
     assert_eq!((done["model"]["ready"].as_bool(), done["model"]["model"].as_str(), done["model"]["reasoning"].as_str()), (Some(true), Some("gpt-small"), Some("low")));
     let list = c.ok("model.list", json!({}));
-    assert_eq!(list["models"], json!([{ "id": "gpt-small", "name": "GPT Small", "reasoning": ["off", "low", "high"] }]));
+    assert_eq!(list["models"], json!([
+        { "id": "gpt-small", "name": "GPT Small", "reasoning": ["off", "low", "high"] },
+        { "id": "gpt-large", "name": "GPT Large", "reasoning": ["off", "medium", "xhigh"] },
+    ]));
     let s = c.session();
     let turn = c.talk(s, "Hello?");
     assert_eq!(turn["reply"], "Signed in.");
@@ -82,6 +87,28 @@ fn signing_in_with_chatgpt_ends_in_a_streamed_reply() {
     assert_eq!(c.fails("chat.send", json!({ "session": s, "text": "Hi" })), "signed_out");
     // No token on the pipe, ever.
     assert!(!json!(c.log).to_string().contains(&token()));
+}
+
+#[test]
+fn another_model_keeps_the_reasoning_level_only_if_it_knows_it() {
+    let mock = chatgpt(0);
+    let phone = codex_phone(&mock);
+    let mut c = phone.wake(&[("CHELUS_CODEX_ISSUER", &mock.url)]);
+    c.ok("hello", json!({ "protocol": 1 }));
+    c.ok("signin.start", json!({}));
+    c.event("signin.state");
+    c.ok("model.list", json!({}));
+    let mut set = |p: Value| {
+        let m = c.ok("model.set", p)["model"].clone();
+        (m["model"].as_str().unwrap().to_string(), m["reasoning"].as_str().unwrap().to_string())
+    };
+    let is = |m: &str, r: &str| (m.to_string(), r.to_string());
+    assert_eq!(set(json!({ "reasoning": "high" })), is("gpt-small", "high"));
+    assert_eq!(set(json!({ "model": "gpt-large" })), is("gpt-large", "medium"), "it has no high, so its own default");
+    assert_eq!(set(json!({ "model": "gpt-small", "reasoning": "high" })), is("gpt-small", "high"));
+    assert_eq!(set(json!({ "reasoning": "off" })), is("gpt-small", "off"));
+    assert_eq!(set(json!({ "model": "gpt-large" })), is("gpt-large", "off"));
+    assert_eq!(set(json!({ "model": "never-listed" })), is("never-listed", "off"), "nothing is known about it");
 }
 
 #[test]

@@ -150,6 +150,19 @@ public final class Look {
         return v;
     }
 
+    /** Tells screen readers that this is one of several options, and whether it is the one. */
+    public static void radio(View v, boolean on) {
+        v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo n) {
+                super.onInitializeAccessibilityNodeInfo(host, n);
+                n.setClassName("android.widget.RadioButton");
+                n.setCheckable(true);
+                n.setChecked(on);
+            }
+        });
+    }
+
     /** Tells screen readers what a plain view acts as. */
     public static void role(View v, String className) {
         v.setAccessibilityDelegate(new View.AccessibilityDelegate() {

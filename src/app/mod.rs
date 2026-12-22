@@ -54,6 +54,8 @@ struct App {
     bell: approvals::Bell,
     jobs: jobs::Desk,
     signin: Mutex<Option<Arc<AtomicBool>>>,
+    /// The models last listed, with what each can do about reasoning.
+    offered: Mutex<Vec<setup::Offer>>,
     plans: Mutex<Vec<packages::Plan>>,
     changing_packages: Mutex<()>,
     /// Turns that wait for an approval right now.
@@ -119,6 +121,7 @@ impl App {
             bell: approvals::Bell::default(),
             jobs: jobs::Desk::default(),
             signin: Mutex::new(None),
+            offered: Mutex::new(Vec::new()),
             plans: Mutex::default(),
             changing_packages: Mutex::new(()),
             asking: AtomicUsize::new(0),

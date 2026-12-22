@@ -20,6 +20,17 @@ const CODE_LASTS_S: f64 = 900.0;
 const FIRST_CODEX_MODEL: &str = "gpt-6-luna";
 const LIST_MAX: u64 = 4 * 1024 * 1024;
 
+const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// One model the service offers.
+pub struct Offer {
+    id: String,
+    name: String,
+    /// Empty when Chelus can't choose it for this service.
+    reasoning: Vec<String>,
+    default: String,
+}
+
 pub fn reasoning(s: &Settings) -> &str {
     if s.thinking { &s.reasoning_effort } else { "off" }
 }
@@ -58,7 +69,7 @@ pub fn handle(app: &Arc<App>, method: &str, p: Value) -> Act {
         "signin.status" => Act::Now(Ok(status(&app.settings()))),
         "key.check" => Act::Later(Box::new(move || check(&p))),
         "key.save" => Act::Now(save_key(app, &p)),
-        "model.list" => Act::Later(Box::new(move || models(&a.settings()))),
+        "model.list" => Act::Later(Box::new(move || models(&a))),
         "model.set" => Act::Now(set_model(app, &p)),
         _ => unknown(method),
     }
@@ -172,7 +183,7 @@ fn wait(
     }
     let mut updates = vec![("provider", text("codex")), ("base_url", text(&base)), ("model", text(&model))];
     if let Some(e) = effort {
-        let known = matches!(e, "low" | "medium" | "high" | "xhigh" | "max" | "ultra");
+        let known = EFFORTS.contains(&e);
         updates.push(("thinking", toml::Value::Boolean(true)));
         updates.push(("reasoning_effort", text(if known { e } else { "medium" })));
     }
@@ -320,11 +331,13 @@ fn levels(s: &Settings) -> Vec<String> {
     out
 }
 
-fn models(s: &Settings) -> Reply {
+fn models(app: &App) -> Reply {
+    let s = &*app.settings();
     let from = |e: ProviderError| AppError::from_provider(&e, &super::host(s));
-    let row = |id: &str, name: &str, reasoning: &[String]| json!({ "id": id, "name": name, "reasoning": reasoning });
-    let default = levels(s);
-    let mut list: Vec<Value> = if s.is_codex() {
+    let all = levels(s);
+    let usual = if s.is_codex() { "medium" } else { "high" };
+    let plain = |id: &str| Offer { id: id.to_string(), name: id.to_string(), reasoning: all.clone(), default: usual.to_string() };
+    let mut list: Vec<Offer> = if s.is_codex() {
         let http = agent();
         let token = codex_auth::get_valid_access_token(&http, s, None, None).map_err(from)?;
         codex_auth::fetch_models(&http, &s.base_url, &token)
@@ -332,9 +345,20 @@ fn models(s: &Settings) -> Reply {
             .iter()
             .filter(|m| m.visible)
             .map(|m| {
-                let mut own = vec!["off".to_string()];
-                own.extend(m.efforts.iter().map(|e| e.0.clone()));
-                row(&m.slug, &m.display_name, if m.efforts.is_empty() { &default } else { &own })
+                let mut o = plain(&m.slug);
+                o.name = m.display_name.clone();
+                // A level Chelus doesn't know is one it couldn't save either.
+                let own = m.efforts.iter().map(|e| e.0.clone()).filter(|e| EFFORTS.contains(&e.as_str()));
+                let own: Vec<String> = std::iter::once("off".to_string()).chain(own).collect();
+                if own.len() > 1 {
+                    o.reasoning = own;
+                }
+                if o.reasoning.contains(&m.default_effort) {
+                    o.default = m.default_effort.clone();
+                } else if !o.reasoning.iter().any(|r| r == usual) {
+                    o.default = o.reasoning[1].clone();
+                }
+                o
             })
             .collect()
     } else {
@@ -343,25 +367,36 @@ fn models(s: &Settings) -> Reply {
             .map_err(from)?
             .unwrap_or_default()
             .iter()
-            .map(|id| row(id, id, &default))
+            .map(|id| plain(id))
             .collect()
     };
-    if !list.iter().any(|m| m["id"] == s.model.as_str()) {
-        list.insert(0, row(&s.model, &s.model, &default));
+    if !list.iter().any(|m| m.id == s.model) {
+        list.insert(0, plain(&s.model));
     }
-    Ok(json!({ "models": list, "current": s.model, "reasoning": reasoning(s) }))
+    let rows: Vec<Value> =
+        list.iter().map(|m| json!({ "id": m.id, "name": m.name, "reasoning": m.reasoning })).collect();
+    *lock(&app.offered) = list;
+    Ok(json!({ "models": rows, "current": s.model, "reasoning": reasoning(s) }))
 }
 
 fn set_model(app: &App, p: &Value) -> Reply {
     let s = app.settings();
     let mut updates = Vec::new();
+    let mut effort = maybe(p, "reasoning").map(str::to_string);
     if let Some(m) = maybe(p, "model") {
-        updates.push(("model", text(&good_model(m)?)));
+        let m = good_model(m)?;
+        // The new model may not know the level the old one was on; asking for it anyway would fail every turn.
+        if effort.is_none() {
+            let offered = lock(&app.offered);
+            let new = offered.iter().find(|o| o.id == m && !o.reasoning.is_empty());
+            effort = new.filter(|o| !o.reasoning.iter().any(|r| r == reasoning(&s))).map(|o| o.default.clone());
+        }
+        updates.push(("model", text(&m)));
     }
-    match maybe(p, "reasoning") {
+    match effort.as_deref() {
         None => {}
         Some("off") => updates.push(("thinking", toml::Value::Boolean(false))),
-        Some(r @ ("low" | "medium" | "high" | "xhigh" | "max" | "ultra")) => {
+        Some(r) if EFFORTS.contains(&r) => {
             updates.push(("thinking", toml::Value::Boolean(true)));
             updates.push(("reasoning_effort", text(r)));
         }

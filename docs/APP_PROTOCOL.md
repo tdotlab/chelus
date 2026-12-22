@@ -158,8 +158,8 @@ Adding a package is two calls, so nothing downloads before the size is on screen
 | `signin.status` | | `signed_in`, `plan?`, `email?` |
 | `key.check` | `provider`, `key`, `base_url?` | `ok`, `checked`, `models:[…]`; nothing is saved |
 | `key.save` | `provider`, `key`, `base_url?`, `model?` | `model` as in `hello` |
-| `model.list` | | `models:[{id,name,reasoning:[…]}]`, `current`, `reasoning` |
-| `model.set` | `model?`, `reasoning?` | `model` |
+| `model.list` | | `models:[{id,name,reasoning:[…]}]`, `current`, `reasoning`. An empty `reasoning` means it can't be chosen for this service. `off` with ChatGPT leaves the choice to the model |
+| `model.set` | `model?`, `reasoning?` | `model`. A new model that doesn't know the current reasoning level gets its own default one |
 
 - `base.unpack` takes a Termux bootstrap zip (with its `SYMLINKS.txt`). It unpacks beside `prefix` and swaps the folder in at the end, so a killed unpack never leaves half a base. It runs before anything else exists, so `chelus` itself has to sit with the app's native libraries. A healthy base is only replaced with `replace:true`. These two methods work before `hello`.
 - `signin.state {state,plan?,email?,model?,error?}` ends as `done`, `failed`, `expired` or `cancelled`. `done` also switches the model provider to ChatGPT.

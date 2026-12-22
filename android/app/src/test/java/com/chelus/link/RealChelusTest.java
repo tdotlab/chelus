@@ -2,8 +2,8 @@ package com.chelus.link;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
@@ -246,6 +246,19 @@ public class RealChelusTest {
         connectModel();
         JSONObject list = call("model.list");
         assertEquals("pretend", list.optString("current"));
+    }
+
+    @Test
+    public void theMessageBoxCanListAndChangeTheModel() {
+        connectModel();
+        assertNull(chelus.offered());
+        boolean[] done = {false, false};
+        chelus.listModels((r, p) -> done[0] = p == null);
+        loop.until("the models", () -> done[0]);
+        assertEquals("pretend", chelus.offered().all.get(0).id);
+        chelus.choose("another", null, (r, p) -> done[1] = p == null);
+        loop.until("the change", () -> done[1]);
+        assertEquals("another", chelus.model.name);
     }
 
     @Test

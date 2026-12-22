@@ -254,6 +254,13 @@ def connect():
     back()
     see("What can I do?")
     shot("empty")
+    # The other model, from the message box.
+    tap("Model and reasoning: pretend-small")
+    see("pretend-large")
+    see("Model settings")
+    shot("picker")
+    tap("pretend-large")
+    see("Model and reasoning: pretend-large")
 
 
 def memory(when):
@@ -349,12 +356,12 @@ def chat():
     back()
     gone("Select text")
 
-    # Chelus dying under the app is said out loud, and it comes back.
+    # Android ends Chelus while nothing is going on: it comes back by itself, with the conversation.
     adb("shell", "su", "0", "pkill", "libchelus")
-    see("Try again", 30)
-    shot("chelus-gone")
-    tap("Try again")
+    time.sleep(3)
     see("Awake", 30)
+    see("It works here.")
+    gone("Try again")
     message("still there")
     see("It works here.", 40)
     shot("back-again")

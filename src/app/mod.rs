@@ -299,6 +299,8 @@ fn start(app: &Arc<App>, p: &Value) -> Result<Ready, AppError> {
     *lock(&app.folder) = s.workdir.clone();
     let _ = crate::fs_util::ensure_dir_0700(&s.data_dir);
     let guard = only_one(&s)?;
+    // The app may be the first thing to run here, so it brings the starter skills too.
+    crate::manage::seed_starter_skills_once(&s, false);
     let store = app.store()?;
     chat::prepare(&store).map_err(db_error)?;
     Ok(Ready { app: Arc::clone(app), store, scheduler: None, _lock: guard })

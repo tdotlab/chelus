@@ -79,6 +79,21 @@ fn skills_can_be_read_edited_deleted_and_brought_back() {
 }
 
 #[test]
+fn the_first_hello_brings_the_starter_skills_once() {
+    let phone = Phone::new();
+    let names = |c: &mut Chelus| -> Vec<String> {
+        let l = c.ok("skill.list", json!({}));
+        l["skills"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect()
+    };
+    let mut c = phone.hello();
+    let first = names(&mut c);
+    assert_eq!(first.len(), 4);
+    c.ok("skill.delete", json!({ "name": first[0] }));
+    drop(c);
+    assert_eq!(names(&mut phone.hello()).len(), 3, "a deleted starter stays deleted");
+}
+
+#[test]
 fn a_skill_change_asks_inside_its_step() {
     let text = "---\nname: hello\ndescription: Say hello.\n---\n# Hello\n\nSay it.\n";
     let mock = Mock::script(vec![

@@ -100,9 +100,11 @@ final class Drawer extends FrameLayout {
         me.setOnClickListener(v -> go(Place.CHELUS));
         Look.role(me, "android.widget.Button");
         ImageView face = new ImageView(c);
-        face.setImageBitmap(com.chelus.ui.Face.get(c));
-        face.setBackground(look.box(0xFF000000, look.ring, 24));
-        face.setPadding(look.px(5), look.px(5), look.px(5), look.px(5));
+        face.setImageBitmap(com.chelus.ui.Face.head(c));
+        face.setBackground(look.box(0xFF000000, 0, 24));
+        face.setForeground(look.box(0, look.ring, 24));
+        face.setClipToOutline(true);
+        face.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         me.addView(face, new LinearLayout.LayoutParams(look.px(48), look.px(48)));
         LinearLayout words = new LinearLayout(c);
         words.setOrientation(LinearLayout.VERTICAL);

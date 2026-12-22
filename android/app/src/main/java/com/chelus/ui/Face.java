@@ -9,14 +9,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 
 /**
- * The Chelus tortoise face, decoded from a base64 text asset.
+ * The still Chelus turtle on a clear background, decoded from a base64 text asset.
  *
  * The still ships as text (assets/chelus_face.b64) rather than a binary
  * drawable so the whole tree stays pushable through text-only tooling;
- * the decoded bitmap is the exact generated webp, cached after first use.
+ * the decoded bitmap is a 512 px webp of the same turtle as the videos, cached after first use.
  */
 public final class Face {
-    private static Bitmap cached;
+    private static Bitmap cached, head;
 
     private Face() {}
 
@@ -35,5 +35,15 @@ public final class Face {
             cached = null;
         }
         return cached;
+    }
+
+    /** Head and shoulders, for places too small for the whole turtle. */
+    public static Bitmap head(Context c) {
+        Bitmap all = get(c);
+        if (head == null && all != null) {
+            int w = all.getWidth();
+            head = Bitmap.createBitmap(all, Math.round(w * .21f), Math.round(w * .05f), Math.round(w * .58f), Math.round(w * .58f));
+        }
+        return head;
     }
 }

@@ -71,25 +71,27 @@ To also run the tests that drive a real Chelus, build one for your machine (`car
 
 ## The avatar
 
-Videos go in `app/src/main/assets/avatar/`, named for the state they show. There are none yet, so the
-avatar is a plain black circle. They play muted and looped (`milestone_level_up` once), cut to the
-circle from the middle of the frame, and stop while something covers them. With Android's animations
-turned off only the first frame shows.
+Videos are in `app/src/main/assets/avatar/`, named for the state they show: square H.264, 480 px,
+five seconds, on black. They play muted and looped (`milestone_level_up` once), cut to the circle from
+the middle of the frame, and stop while something covers them. With Android's animations turned off
+only the first frame shows. A still of the same turtle lies under them, and shows until the first
+frame, and whenever no video can play. These are the only binary files besides the font.
 
 | File | When | Without it |
 | --- | --- | --- |
-| `idle.mp4` | nothing is going on, or Chelus is waiting for an OK | black circle |
+| `idle.mp4` | nothing is going on, or Chelus is waiting for an OK | the still |
 | `working.mp4` | a turn or a job is under way | `idle` |
 | `connecting.mp4` | no answer from Chelus yet, or it is retrying the model | `idle` |
 | `making_something.mp4` | writing a file, a note or a skill | `working` |
-| `waiting_for_subagents.mp4` | never: Chelus has no subagents | `working` |
+| `waiting_for_subagents.mp4` | never: Chelus has no subagents, and there is no such video yet | `working` |
 | `milestone_level_up.mp4` | never: nothing calls `Avatar.play` yet | skipped |
 
 When several apply, `connecting` comes first, then a one-time state, then the order from
 `waiting_for_subagents` up to `working`. A state stays at least 0.7 s so quick tools don't make it
 flicker; `connecting` doesn't wait. A new state is a line in `AvatarState.Mood` and a rule for when.
 
-The turtle in the sidebar and behind the avatar is a still (`res/drawable-nodpi/tortoise.webp`).
+The still is `app/src/main/assets/chelus_face.b64`, a webp written as text so that it can be pushed
+with tools that only carry text. `Face` decodes it; the sidebar shows only the head.
 
 ## Things that must stay as they are
 

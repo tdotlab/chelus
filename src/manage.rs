@@ -802,6 +802,19 @@ pub fn setup_env(s: &Settings) -> Result<(), ConfigError> {
 
 // ---- Starter skills installer ----
 
+const STARTER_SKILLS_MARKER: &str = ".starters_seeded";
+
+/// Path to the one-time starter-skills marker in `data_dir`.
+/// Kept outside `skills/` so deleting individual starters or the entire `skills/`
+/// folder never causes automatic re-seeding to resurrect them.
+pub fn starter_skills_marker(s: &Settings) -> PathBuf {
+    s.data_dir.join(STARTER_SKILLS_MARKER)
+}
+
+pub fn starter_skills_seeded(s: &Settings) -> bool {
+    starter_skills_marker(s).exists()
+}
+
 pub fn install_starter_skills(s: &Settings) -> Result<(Vec<String>, Vec<String>), ConfigError> {
     let dest_root = skills::root(s);
     fs::create_dir_all(&dest_root)
@@ -821,7 +834,46 @@ pub fn install_starter_skills(s: &Settings) -> Result<(Vec<String>, Vec<String>)
             .map_err(|e| ConfigError(format!("could not write {}: {e}", file.display())))?;
         installed.push(rel.to_string());
     }
+    let marker = starter_skills_marker(s);
+    if !marker.exists() {
+        atomic_write_str(&marker, "1\n", 0o644, false)
+            .map_err(|e| ConfigError(format!("could not write {}: {e}", marker.display())))?;
+    }
     Ok((installed, skipped))
+}
+
+/// Seed starter skills once for non-local profiles. Never overwrites existing files
+/// and never re-runs once `<data_dir>/.starters_seeded` exists.
+pub fn seed_starter_skills(s: &Settings) -> Result<Vec<String>, ConfigError> {
+    if s.is_local() || starter_skills_seeded(s) {
+        return Ok(Vec::new());
+    }
+    let (installed, _) = install_starter_skills(s)?;
+    Ok(installed)
+}
+
+/// Best-effort one-time seeding for setup/runtime entry points.
+/// Prints a brief line when `announce` is true and skills were installed;
+/// warns plainly once on stderr if seeding fails without aborting the caller.
+pub fn seed_starter_skills_once(s: &Settings, announce: bool) {
+    match seed_starter_skills(s) {
+        Ok(installed) if announce && !installed.is_empty() => {
+            let noun = if installed.len() == 1 {
+                "skill"
+            } else {
+                "skills"
+            };
+            println!(
+                "Installed {} starter {noun}: {}\n",
+                installed.len(),
+                installed.join(", ")
+            );
+        }
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("[skills] could not install starter skills: {e}");
+        }
+    }
 }
 
 // ---- Persona CLI ----
@@ -1243,12 +1295,89 @@ mod tests {
         let (inst, skip) = install_starter_skills(&s).unwrap();
         assert_eq!(inst.len(), 4);
         assert!(skip.is_empty());
+        assert!(starter_skills_seeded(&s));
         let first_file = skills::root(&s).join(&inst[0]).join("SKILL.md");
         fs::write(&first_file, "custom edit\n").unwrap();
         let (inst2, skip2) = install_starter_skills(&s).unwrap();
         assert!(inst2.is_empty());
         assert_eq!(skip2.len(), 4);
         assert_eq!(fs::read_to_string(&first_file).unwrap(), "custom edit\n");
+
+        // Manual install-starters ignores the marker to restore a deleted starter.
+        fs::remove_dir_all(skills::root(&s).join(&inst[1])).unwrap();
+        let (inst3, skip3) = install_starter_skills(&s).unwrap();
+        assert_eq!(inst3, vec![inst[1].clone()]);
+        assert_eq!(skip3.len(), 3);
+        assert_eq!(fs::read_to_string(&first_file).unwrap(), "custom edit\n");
+    }
+
+    #[test]
+    fn seed_starter_skills_installs_once_and_respects_deletes() {
+        let tmp = TempDir::new().unwrap();
+        let s = test_settings(tmp.path());
+        let first = seed_starter_skills(&s).unwrap();
+        assert_eq!(first.len(), STARTER_SKILLS.len());
+        assert!(starter_skills_seeded(&s));
+        assert_eq!(skills::discover(&skills::root(&s)).len(), STARTER_SKILLS.len());
+
+        // Second run is a no-op.
+        let second = seed_starter_skills(&s).unwrap();
+        assert!(second.is_empty());
+
+        // Deleting one starter must not resurrect it on later runs.
+        let deleted_dir = skills::root(&s).join("research/arxiv");
+        fs::remove_dir_all(&deleted_dir).unwrap();
+        assert!(seed_starter_skills(&s).unwrap().is_empty());
+        assert!(!deleted_dir.join("SKILL.md").exists());
+
+        // Deleting the entire skills directory must not resurrect starters either.
+        fs::remove_dir_all(skills::root(&s)).unwrap();
+        assert!(seed_starter_skills(&s).unwrap().is_empty());
+        assert!(!skills::root(&s).exists());
+    }
+
+    #[test]
+    fn seed_starter_skills_preserves_custom_edits() {
+        let tmp = TempDir::new().unwrap();
+        let s = test_settings(tmp.path());
+        let custom_dir = skills::root(&s).join("research/arxiv");
+        fs::create_dir_all(&custom_dir).unwrap();
+        let custom_file = custom_dir.join("SKILL.md");
+        fs::write(&custom_file, "custom edit\n").unwrap();
+
+        let installed = seed_starter_skills(&s).unwrap();
+        assert_eq!(installed.len(), STARTER_SKILLS.len() - 1);
+        assert!(!installed.iter().any(|k| k == "research/arxiv"));
+        assert!(starter_skills_seeded(&s));
+        assert_eq!(fs::read_to_string(&custom_file).unwrap(), "custom edit\n");
+
+        assert!(seed_starter_skills(&s).unwrap().is_empty());
+        assert_eq!(fs::read_to_string(&custom_file).unwrap(), "custom edit\n");
+    }
+
+    #[test]
+    fn seed_starter_skills_skips_local_profile() {
+        let tmp = TempDir::new().unwrap();
+        let mut s = test_settings(tmp.path());
+        s.profile = "local".to_string();
+        assert!(seed_starter_skills(&s).unwrap().is_empty());
+        assert!(!starter_skills_seeded(&s));
+        assert!(!skills::root(&s).exists());
+
+        // Switching to the full profile later seeds starters once.
+        s.profile = "full".to_string();
+        assert_eq!(seed_starter_skills(&s).unwrap().len(), STARTER_SKILLS.len());
+        assert!(starter_skills_seeded(&s));
+    }
+
+    #[test]
+    fn seed_starter_skills_failure_leaves_no_marker() {
+        let tmp = TempDir::new().unwrap();
+        let s = test_settings(tmp.path());
+        // Place a regular file where data_dir should be so creating skills/ fails even as root.
+        fs::write(&s.data_dir, "not a directory").unwrap();
+        assert!(seed_starter_skills(&s).is_err());
+        assert!(!starter_skills_seeded(&s));
     }
 
     #[test]

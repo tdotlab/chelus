@@ -860,5 +860,6 @@ pub fn run_wizard(s: &Settings) -> Result<Settings, ConfigError> {
         &updated,
         Some("Switch model anytime with /model in chat or `chelus model`."),
     );
+    crate::manage::seed_starter_skills_once(&updated, true);
     Ok(updated)
 }

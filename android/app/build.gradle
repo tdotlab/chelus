@@ -33,7 +33,7 @@ android {
     }
 
     androidResources {
-        noCompress 'zip'
+        noCompress 'zip', 'mp4'
     }
 
     signingConfigs {

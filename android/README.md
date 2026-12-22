@@ -1,13 +1,17 @@
 # Chelus for Android
 
-The Chelus app: one app, with chat and a terminal over the same home folder. Plain Android views in
-Java, no outside libraries, so nearly all of the download is the small Linux system it carries.
+The Chelus app: one app, one agent. Chat is home, with Chelus's avatar above it; a sidebar opens the
+terminal, the home folder's files, memory, notes, skills, jobs and past conversations. Plain Android
+views in Java, no outside libraries, so nearly all of the download is the small Linux system it
+carries.
 
 **Where it stands:** chat works against a **stand-in**. `StandIn.java` plays a few scenes over the
 same messages the real `chelus app` will use ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)). It
-can't think, go online or run anything, and the app says so on screen. The **terminal is real**: bash,
-`apt` and `pkg` from a trimmed Termux. The first run, storage, jobs and notifications are not built
-yet. Everything so far has run on emulators only, never on a phone.
+can't think, go online or run anything, and the app says so on screen. The Memory, Notes, Skills and
+Jobs pages are read-only and, for now, show the stand-in's made-up samples, labelled as such. The
+**terminal and Files are real**: bash, `apt` and `pkg` from a trimmed Termux, and the folder they work
+in. The first run, storage, running jobs and notifications are not built yet. Nothing has run on a
+phone, only on emulators and in tests.
 
 ## Get a test build
 
@@ -38,9 +42,12 @@ the first line it still builds, and the terminal runs Android's own bare shell i
 - `link/`: everything that talks to Chelus, with no Android in it, so it's tested on a plain JVM.
   `Link` is the pipe, `Chelus` the requests and events, `Conversation` what a chat looks like on
   screen, `StandIn` the pretend other end.
-- `ui/`: colors and type (`Look`), the logo as status light (`Mark`), Markdown (`Markdown`, `Prose`).
-- `MainActivity` is the only screen. The header stays put while chat and terminal trade places.
-  `Transcript`, `AskPanel`, `Composer`, `Drawer`, `Inside` and `Sheet` are its parts.
+- `ui/`: colors and type (`Look`), the avatar (`AvatarState` decides, `Avatar` draws), the head that
+  looks over the approval panel (`Peek`), Markdown (`Markdown`, `Prose`).
+- `MainActivity` is the only screen. `Header` stays put while chat and terminal trade places.
+  `Transcript`, `AskPanel` and `Composer` are the chat; `Drawer` is the sidebar; `Shelf` holds the
+  pages it opens (`Files`, and `Library` for memory, notes, skills and jobs); `Inside` is the page
+  behind the avatar; `Sheet` is the menus.
 - `term/`: `Base` unpacks the Linux system once, `Shell` is the one shell behind the terminal, and
   `Above` prints Chelus's commands above its prompt. `TerminalPane` is what you see of it.
 - `../terminal/` (module): Termux's terminal engine and view. Its README lists what was changed.
@@ -48,6 +55,28 @@ the first line it still builds, and the terminal runs Android's own bare shell i
   Chelus adds, above all `retarget`, which renames each package that `apt` installs later.
 - `ci/walk.py` taps through the app on an emulator, takes pictures and fails on a crash.
   `ci/tools.py` runs the ARM builds of the Linux system on ARM machines, as the emulators are x86.
+
+## The avatar
+
+Videos go in `app/src/main/assets/avatar/`, named for the state they show. There are none yet, so the
+avatar is a plain black circle. They play muted and looped (`milestone_level_up` once), cut to the
+circle from the middle of the frame, and stop while something covers them. With Android's animations
+turned off only the first frame shows.
+
+| File | When | Without it |
+| --- | --- | --- |
+| `idle.mp4` | nothing is going on, or Chelus is waiting for an OK | black circle |
+| `working.mp4` | a turn or a job is under way | `idle` |
+| `connecting.mp4` | no answer from Chelus yet, or it is retrying the model | `idle` |
+| `making_something.mp4` | writing a file, a note or a skill | `working` |
+| `waiting_for_subagents.mp4` | never: Chelus has no subagents | `working` |
+| `milestone_level_up.mp4` | never: nothing calls `Avatar.play` yet | skipped |
+
+When several apply, `connecting` comes first, then a one-time state, then the order from
+`waiting_for_subagents` up to `working`. A state stays at least 0.7 s so quick tools don't make it
+flicker; `connecting` doesn't wait. A new state is a line in `AvatarState.Mood` and a rule for when.
+
+The turtle in the sidebar and behind the avatar is a still (`res/drawable-nodpi/tortoise.webp`).
 
 ## Things that must stay as they are
 

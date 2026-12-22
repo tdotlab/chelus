@@ -44,9 +44,25 @@ fn spawn_mock_server(responses: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<St
     let handle = thread::spawn(move || {
         for (status, body) in responses {
             if let Ok((mut stream, _)) = listener.accept() {
+                // All of the request: hanging up on an unread body resets the connection.
+                let mut raw = Vec::new();
                 let mut buf = [0u8; 65536];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    raw.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&raw);
+                    let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                        let len = head.lines().find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok())?
+                        });
+                        body.len() >= len.unwrap_or(0)
+                    });
+                    if n == 0 || whole {
+                        break;
+                    }
+                }
+                let req = String::from_utf8_lossy(&raw).into_owned();
                 seen_clone.lock().unwrap().push(req);
                 let reason = match status {
                     200 => "OK",

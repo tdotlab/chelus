@@ -20,6 +20,12 @@ while read -r deb; do
 		if [ -f "$dir/p/DEBIAN/md5sums" ]; then
 			(cd "$dir/p" && find data -type f -print0 | xargs -0 -r md5sum > DEBIAN/md5sums)
 		fi
+		# Termux builds some packages (proot-distro, nodejs-lts) with setup scripts that aren't marked
+		# as programs. dpkg-deb unpacks those as they are, but refuses to pack them again.
+		chmod 0755 "$dir/p/DEBIAN"
+		for script in preinst postinst prerm postrm config; do
+			[ ! -f "$dir/p/DEBIAN/$script" ] || chmod 0755 "$dir/p/DEBIAN/$script"
+		done
 		dpkg-deb -Znone --root-owner-group -b "$dir/p" "$dir/new.deb" > /dev/null
 		mv -f "$dir/new.deb" "$deb"
 	fi

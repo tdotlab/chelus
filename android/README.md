@@ -63,7 +63,8 @@ To also run the tests that drive a real Chelus, build one for your machine (`car
   `Above` prints Chelus's commands above its prompt. `TerminalPane` is what you see of it.
 - `../terminal/` (module): Termux's terminal engine and view. Its README lists what was changed.
 - `../base/`: `build-base.py` makes the Linux system from Termux's prebuilt packages. `files/` is what
-  Chelus adds, above all `retarget`, which renames each package that `apt` installs later.
+  Chelus adds, above all `retarget`, which renames each package that `apt` installs later. An app
+  update replaces those few files in a system that is already unpacked, and nothing else in it.
   `build-chelus.sh` cross-compiles Chelus to `jniLibs/<abi>/libchelus.so`: Android only unpacks and
   runs files named like libraries.
 - `ci/walk.py` taps through the app on an emulator, with a pretend model, and fails on a crash.

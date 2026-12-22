@@ -33,6 +33,7 @@ for line in (usr / "SYMLINKS.txt").read_text().splitlines():
     (usr / at).parent.mkdir(parents=True, exist_ok=True)
     (usr / at).symlink_to(to)
 (usr / "PROGRAMS.txt").unlink()
+(usr / "OURS.txt").unlink()
 (usr / "SYMLINKS.txt").unlink()
 
 # Android asks a system service for names, and a container has none.
@@ -66,5 +67,7 @@ def run(name, command, want=""):
 run("first run", "$PREFIX/libexec/chelus/first-run")
 run("about", "uname -m; bash --version | head -1; dpkg --print-architecture; dpkg --audit; dpkg -l | tail -n +6 | wc -l")
 run("scripts", "printf '#!/bin/sh\\necho script ok\\n' > t.sh; chmod +x t.sh; ./t.sh; rm t.sh", "script ok")
+# Termux ships proot-distro's setup script without its execute bit, which repacking has to put right.
+run("a package with a plain setup script", "pkg install -y proot-distro && proot-distro --help", "proot-distro")
 run("install", "pkg install -y jq && echo '{\"a\": 41}' | jq '.a + 1' && ! grep -rl com.termux $PREFIX/bin/jq $PREFIX/lib/libjq.so",
     "\n42")

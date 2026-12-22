@@ -121,19 +121,20 @@ final class Transcript extends ListView {
 
     private final class Mine extends Row {
         private final LinearLayout bubble = new LinearLayout(getContext());
-        private final TextView files = look.prose("", 13, look.mute), text = look.prose("", 15, look.ink);
+        private final TextView files = look.prose("", 13, look.on), text = look.prose("", 15, look.on);
 
         Mine() {
             setGravity(Gravity.END);
             bubble.setOrientation(VERTICAL);
-            GradientDrawable g = look.box(look.card, look.rule, 13);
-            float r = look.px(13), tail = look.px(3);
+            GradientDrawable g = look.box(look.fill, 0, 20);
+            float r = look.px(20), tail = look.px(6);
             g.setCornerRadii(new float[]{r, r, r, r, tail, tail, r, r});
             bubble.setBackground(g);
-            bubble.setPadding(look.px(12), look.px(7), look.px(12), look.px(7));
+            bubble.setPadding(look.px(14), look.px(9), look.px(14), look.px(9));
             int most = Math.min(look.px(480), Math.round(getResources().getDisplayMetrics().widthPixels * .745f));
-            text.setMaxWidth(most - look.px(24));
-            files.setMaxWidth(most - look.px(24));
+            text.setMaxWidth(most - look.px(28));
+            files.setMaxWidth(most - look.px(28));
+            files.setAlpha(.75f);
             bubble.addView(files);
             bubble.addView(text);
             addView(bubble, new LayoutParams(WRAP, WRAP));

@@ -12,15 +12,20 @@ import android.system.OsConstants;
 import android.util.Log;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -28,6 +33,9 @@ import java.util.zip.ZipInputStream;
  * The small Linux that chat's commands and the terminal share. It comes inside the app as a zip and
  * is unpacked once, beside its real place, then moved there in one step, so the app being killed
  * halfway never leaves half a system behind.
+ *
+ * <p>An app update leaves that system alone, with everything installed in it, except for the few
+ * files that are Chelus's own (android/base/files): those are replaced by the new ones.
  */
 public final class Base {
 
@@ -79,9 +87,13 @@ public final class Base {
 
     /** Unpacks if that's still to do and this build carries a base. */
     public void prepare() {
-        if (state == State.READY || state == State.UNPACKING) return;
+        if (state == State.UNPACKING) return;
         String[] info = info(context.getAssets());
         if (info == null) return;
+        if (state == State.READY) {
+            if (!info[0].equals(unpacked())) new Thread(() -> refresh(info[0]), "refresh").start();
+            return;
+        }
         total = Long.parseLong(info[1]);
         done = 0;
         state = State.UNPACKING;
@@ -118,6 +130,61 @@ public final class Base {
         }
     }
 
+    private File ready() { return new File(prefix, "etc/chelus/ready"); }
+
+    /** Which base this system last took files from, or "". */
+    private String unpacked() {
+        try (InputStream in = new FileInputStream(ready())) {
+            return text(in).trim();
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /** Brings Chelus's own files in an unpacked system up to this build's. Tried again next time if it fails. */
+    private void refresh(String id) {
+        try (InputStream in = context.getAssets().open("base.zip")) {
+            Log.i(TAG, "refreshed " + refresh(in, prefix));
+            write(new ByteArrayInputStream(id.getBytes(StandardCharsets.UTF_8)), ready());
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "can't refresh Chelus's own files", e);
+        }
+    }
+
+    /** Takes the files that OURS.txt, the zip's first entry, names. Returns how many. */
+    static int refresh(InputStream base, File prefix) throws IOException {
+        ZipInputStream zip = new ZipInputStream(base);
+        ZipEntry e = zip.getNextEntry();
+        if (e == null || !e.getName().equals("OURS.txt")) return 0;
+        Set<String> ours = new HashSet<>(Arrays.asList(text(zip).split("\n")));
+        ours.remove("");
+        int all = ours.size();
+        String root = prefix.getCanonicalPath() + "/";
+        while (!ours.isEmpty() && (e = zip.getNextEntry()) != null) {
+            if (!ours.remove(e.getName())) continue;
+            File to = new File(prefix, e.getName());
+            if (!to.getCanonicalPath().startsWith(root)) throw new IOException("bad name " + e.getName());
+            write(zip, to);
+        }
+        if (!ours.isEmpty()) throw new IOException("the base lacks " + ours);
+        return all;
+    }
+
+    /** Writes beside the file and swaps, so that nothing ever runs half of it. */
+    private static void write(InputStream from, File to) throws IOException {
+        File dir = to.getParentFile(), half = new File(dir, to.getName() + ".new");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("no folder " + dir);
+        byte[] all = bytes(from);
+        try (FileOutputStream out = new FileOutputStream(half)) {
+            out.write(all);
+        }
+        boolean program = all.length > 2 && all[0] == '#' && all[1] == '!';
+        if (program && !half.setExecutable(true, true) || !half.renameTo(to)) {
+            half.delete();
+            throw new IOException("can't replace " + to);
+        }
+    }
+
     private void unpack(String id) throws IOException, ErrnoException {
         files.mkdirs();
         home.mkdirs();
@@ -132,6 +199,7 @@ public final class Base {
         try (ZipInputStream zip = new ZipInputStream(context.getAssets().open("base.zip"))) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
                 String name = e.getName();
+                if (name.equals("OURS.txt")) continue;
                 if (name.equals("SYMLINKS.txt")) { links = text(zip); continue; }
                 if (name.equals("PROGRAMS.txt")) { programs = text(zip); continue; }
                 File f = new File(to, name);
@@ -161,11 +229,7 @@ public final class Base {
         remove(prefix);
         Os.rename(to.getPath(), prefix.getPath());
         first();
-        File ready = new File(prefix, "etc/chelus/ready");
-        ready.getParentFile().mkdirs();
-        try (FileOutputStream out = new FileOutputStream(ready)) {
-            out.write(id.getBytes(StandardCharsets.UTF_8));
-        }
+        write(new ByteArrayInputStream(id.getBytes(StandardCharsets.UTF_8)), ready());
     }
 
     /** Runs the packages' own setup steps. One of them failing costs a convenience, not the base. */
@@ -226,11 +290,13 @@ public final class Base {
         return env;
     }
 
-    private static String text(InputStream in) throws IOException {
+    private static String text(InputStream in) throws IOException { return new String(bytes(in), StandardCharsets.UTF_8); }
+
+    private static byte[] bytes(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] b = new byte[8192];
         for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        return out.toByteArray();
     }
 
     /** Deletes a folder without ever following a link out of it. */

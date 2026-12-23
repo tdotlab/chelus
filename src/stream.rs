@@ -3,14 +3,15 @@
 //! The request runs on a small helper thread that hands over raw bytes, so a stop never has to wait
 //! for a slow network read. The caller's thread does all the parsing.
 
+use std::cell::Cell;
 use std::io::{self, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::provider::{ErrorKind, ProviderError, RESPONSE_MAX_BYTES};
+use crate::provider::{classify_error, ErrorKind, ProviderError, RESPONSE_MAX_BYTES};
 
 /// Even a reply that keeps trickling in ends here.
 const LONGEST_REPLY: Duration = Duration::from_secs(1800);
@@ -34,15 +35,48 @@ pub fn stopped() -> ProviderError {
     ProviderError::permanent("cancelled by the owner").of(ErrorKind::Stopped)
 }
 
+/// How often the device, or the app on it, came back. Connections and waits from before are void.
+static WAKES: AtomicUsize = AtomicUsize::new(0);
+
+pub fn wakes() -> usize {
+    WAKES.load(Ordering::Relaxed)
+}
+
+/// The app is in front again, or the network changed: drop old connections and try again now.
+pub fn wake() {
+    WAKES.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Sleep that a stop cuts short. Returns false when it was stopped.
 pub fn pause(cancel: &AtomicBool, secs: f64) -> bool {
+    wait(cancel, secs, &|| false)
+}
+
+thread_local! {
+    /// `wakes()` when this thread's last try began. Every turn has a thread of its own.
+    static TRIED_AT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A try begins on this thread.
+pub fn trying() {
+    TRIED_AT.set(wakes());
+}
+
+/// Like `pause`, after a try on this thread lost its connection: `wake` ends it early, and the next
+/// try goes ahead. A wake that came while the last try was still failing counts as well.
+pub fn pause_or_wake(cancel: &AtomicBool, secs: f64) -> bool {
+    let before = TRIED_AT.get();
+    wait(cancel, secs, &|| wakes() != before)
+}
+
+fn wait(cancel: &AtomicBool, secs: f64, enough: &dyn Fn() -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs_f64(secs.clamp(0.0, 86_400.0));
     loop {
         if cancel.load(Ordering::Relaxed) {
             return false;
         }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
+        if left.is_zero() || enough() {
             return true;
         }
         std::thread::sleep(left.min(STOP_CHECK));
@@ -164,7 +198,11 @@ impl Lines {
     }
 }
 
-fn too_big() -> ProviderError {
+pub(crate) fn broke_off() -> ProviderError {
+    ProviderError::retryable("the reply broke off before it was finished", true, None).of(ErrorKind::Offline)
+}
+
+pub(crate) fn too_big() -> ProviderError {
     ProviderError::retryable(format!("model response exceeded {RESPONSE_MAX_BYTES} bytes"), true, None)
         .of(ErrorKind::ProviderDown)
 }
@@ -180,6 +218,8 @@ struct Call {
     id: String,
     name: String,
     args: String,
+    /// Google's signature, which has to come back with the call.
+    extra: Value,
 }
 
 /// Puts a chat-completions stream back together into the answer a non-streamed request would give.
@@ -188,10 +228,33 @@ struct ChatParts {
     content: String,
     thinking: String,
     calls: Vec<Call>,
+    /// OpenRouter's thinking, which has to come back as it was.
+    details: Vec<Value>,
     finish: Value,
     usage: Value,
     size: usize,
     ended: bool,
+}
+
+/// The pieces of one block of thinking share an index and a type; put together they are one block.
+fn merge_detail(all: &mut Vec<Value>, new: &Value) {
+    let same = |a: &Value| {
+        new.get("index").is_some_and(|i| !i.is_null()) && a.get("index") == new.get("index") && a.get("type") == new.get("type")
+    };
+    let Some((old, new_map)) = all.last_mut().filter(|a| same(a)).and_then(Value::as_object_mut).zip(new.as_object()) else {
+        all.push(new.clone());
+        return;
+    };
+    for (k, v) in new_map.iter().filter(|(_, v)| !v.is_null()) {
+        match (old.get_mut(k), v) {
+            (Some(Value::String(have)), Value::String(more)) if matches!(k.as_str(), "text" | "summary" | "data") => {
+                have.push_str(more);
+            }
+            _ => {
+                old.insert(k.clone(), v.clone());
+            }
+        }
+    }
 }
 
 impl ChatParts {
@@ -213,25 +276,35 @@ impl ChatParts {
             return Ok(());
         };
         if let Some(delta) = choice.get("delta").or_else(|| choice.get("message")) {
-            let thinking = delta
-                .get("reasoning_content")
-                .or_else(|| delta.get("reasoning"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if !thinking.is_empty() {
-                self.size += thinking.len();
-                self.thinking.push_str(thinking);
-                on_delta(Delta::Thinking(thinking));
+            let said = |k: &str| delta.get(k).and_then(Value::as_str).filter(|t| !t.is_empty());
+            if let Some(t) = said("reasoning_content").or_else(|| said("reasoning")) {
+                self.think(t, on_delta);
             }
-            let text = delta.get("content").and_then(Value::as_str).unwrap_or("");
-            if !text.is_empty() {
-                self.size += text.len();
-                self.content.push_str(text);
-                on_delta(Delta::Text(text));
+            if let Some(t) = said("content") {
+                self.say(t, on_delta);
+            }
+            // Mistral writes a list of pieces while it thinks.
+            for piece in delta.get("content").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(t) = piece.get("text").and_then(Value::as_str) {
+                    self.say(t, on_delta);
+                }
+                for t in piece.get("thinking").and_then(Value::as_array).into_iter().flatten() {
+                    self.think(t.get("text").and_then(Value::as_str).unwrap_or(""), on_delta);
+                }
+            }
+            for d in delta.get("reasoning_details").and_then(Value::as_array).into_iter().flatten() {
+                self.size += ["text", "summary", "data", "signature"]
+                    .iter()
+                    .filter_map(|k| Some(d.get(k)?.as_str()?.len()))
+                    .sum::<usize>();
+                merge_detail(&mut self.details, d);
             }
             for tc in delta.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
                 self.call(tc);
             }
+        }
+        if let Some(err) = choice.get("error").filter(|e| !e.is_null()) {
+            return Err(stream_error(err));
         }
         if let Some(f) = choice.get("finish_reason").filter(|f| !f.is_null()) {
             self.finish = f.clone();
@@ -241,6 +314,22 @@ impl ChatParts {
             return Err(too_big());
         }
         Ok(())
+    }
+
+    fn think(&mut self, t: &str, on_delta: &mut dyn FnMut(Delta<'_>)) {
+        if !t.is_empty() {
+            self.size += t.len();
+            self.thinking.push_str(t);
+            on_delta(Delta::Thinking(t));
+        }
+    }
+
+    fn say(&mut self, t: &str, on_delta: &mut dyn FnMut(Delta<'_>)) {
+        if !t.is_empty() {
+            self.size += t.len();
+            self.content.push_str(t);
+            on_delta(Delta::Text(t));
+        }
     }
 
     fn call(&mut self, tc: &Value) {
@@ -262,6 +351,9 @@ impl ChatParts {
         if c.id.is_empty() {
             c.id = id.to_string();
         }
+        if let Some(x) = tc.get("extra_content").filter(|x| x.is_object()) {
+            c.extra = x.clone();
+        }
         if let Some(f) = tc.get("function") {
             if let Some(n) = f.get("name").and_then(Value::as_str) {
                 if c.name != n {
@@ -277,6 +369,19 @@ impl ChatParts {
                 _ => {}
             }
         }
+    }
+
+    /// What has to come back with this answer during the same turn, if it called tools.
+    fn carry(&mut self) -> Value {
+        let mut out = json!({});
+        if !self.details.is_empty() {
+            out["details"] = Value::Array(std::mem::take(&mut self.details));
+        }
+        for (i, c) in self.calls.iter_mut().enumerate().filter(|(_, c)| c.extra.is_object()) {
+            let id = if c.id.is_empty() { format!("call_{i}") } else { c.id.clone() };
+            out["extra"][id] = c.extra.take();
+        }
+        out
     }
 
     fn into_response(self) -> Value {
@@ -314,15 +419,46 @@ fn stream_error(err: &Value) -> ProviderError {
         .collect();
     let code = err.get("code").or_else(|| err.get("type"));
     let word = code.map(|c| c.to_string().to_ascii_lowercase()).unwrap_or_default();
-    let status = code.and_then(Value::as_u64).unwrap_or(0);
-    let text = format!("model API error: {msg}");
-    if status == 429 || word.contains("rate_limit") {
-        ProviderError::retryable(text, false, None).of(ErrorKind::RateLimited)
-    } else if status >= 500 || word.contains("server") || word.contains("overloaded") || word.contains("timeout") {
-        ProviderError::retryable(text, true, None).of(ErrorKind::ProviderDown)
-    } else {
-        ProviderError::permanent(text).of(ErrorKind::ProviderRefused)
+    let status = match code.and_then(Value::as_u64) {
+        Some(n) => n as u16,
+        None if word.contains("rate_limit") => 429,
+        None if ["server", "overloaded", "timeout"].iter().any(|w| word.contains(w)) => 500,
+        None => 400,
+    };
+    classify_error(status, &word, &msg, format!("model API error: {msg}"), None)
+}
+
+/// Runs a request and hands over each `data:` line of its event stream. An answer that isn't one
+/// comes back whole.
+pub(crate) fn read_events(
+    open: impl FnOnce() -> Result<ureq::Response, ProviderError> + Send + 'static,
+    cancel: &AtomicBool,
+    each: &mut dyn FnMut(&str) -> Result<(), ProviderError>,
+) -> Result<Option<Vec<u8>>, ProviderError> {
+    let mut lines = Lines::default();
+    let mut plain = Vec::new();
+    let mut line = |l: &str| data_of(l).map_or(Ok(()), &mut *each);
+    let sse = pump(open, cancel, &mut |sse, bytes| {
+        if sse {
+            return lines.feed(bytes, &mut line);
+        }
+        plain.extend_from_slice(bytes);
+        if plain.len() > RESPONSE_MAX_BYTES {
+            return Err(too_big());
+        }
+        Ok(())
+    })?;
+    // A few servers stream without saying so in the content type.
+    let start = plain.trim_ascii_start();
+    let unlabelled = !sse && (start.starts_with(b"data:") || start.starts_with(b"event:"));
+    if !sse && !unlabelled {
+        return Ok(Some(plain));
     }
+    if unlabelled {
+        lines.feed(&plain, &mut line)?;
+    }
+    lines.finish(&mut line)?;
+    Ok(None)
 }
 
 /// One streamed chat-completions call. Returns the same shape a non-streamed answer has. Servers
@@ -332,25 +468,9 @@ pub(crate) fn chat_completions(
     live: &mut Live<'_>,
 ) -> Result<Value, ProviderError> {
     let mut parts = ChatParts::default();
-    let mut lines = Lines::default();
-    let mut plain = Vec::new();
     let on_delta = &mut *live.on_delta;
-    let sse = pump(open, live.cancel, &mut |sse, bytes| {
-        if sse {
-            return lines.feed(bytes, &mut |l| match data_of(l) {
-                Some(d) => parts.event(d, on_delta),
-                None => Ok(()),
-            });
-        }
-        plain.extend_from_slice(bytes);
-        if plain.len() > RESPONSE_MAX_BYTES {
-            return Err(too_big());
-        }
-        Ok(())
-    })?;
-    // A few servers stream without saying so in the content type.
-    let unlabelled = !sse && plain.trim_ascii_start().starts_with(b"data:");
-    if !sse && !unlabelled {
+    let plain = read_events(open, live.cancel, &mut |d| parts.event(d, on_delta))?;
+    if let Some(plain) = plain {
         let msg = crate::provider::parse_and_validate_response(&plain)?;
         if let Some(t) = msg.get("reasoning_content").and_then(Value::as_str) {
             on_delta(Delta::Thinking(t));
@@ -360,19 +480,36 @@ pub(crate) fn chat_completions(
         }
         return Ok(msg);
     }
-    let mut each = |l: &str| match data_of(l) {
-        Some(d) => parts.event(d, on_delta),
-        None => Ok(()),
-    };
-    if unlabelled {
-        lines.feed(&plain, &mut each)?;
-    }
-    lines.finish(&mut each)?;
     if !parts.ended {
-        return Err(ProviderError::retryable("the reply broke off before it was finished", true, None)
-            .of(ErrorKind::Offline));
+        return Err(broke_off());
     }
     crate::provider::validate_response(&parts.into_response(), "(streamed reply)")
+}
+
+/// The same for a service Chelus knows by name, with what must come back to it under `_carry`.
+pub(crate) fn own_chat(
+    open: impl FnOnce() -> Result<ureq::Response, ProviderError> + Send + 'static,
+    live: &mut Live<'_>,
+) -> Result<Value, ProviderError> {
+    let mut parts = ChatParts::default();
+    let on_delta = &mut *live.on_delta;
+    let plain = read_events(open, live.cancel, &mut |d| parts.event(d, on_delta))?;
+    if let Some(plain) = plain {
+        let body = String::from_utf8_lossy(&plain);
+        parts.event(&body, on_delta)?;
+        if !parts.ended {
+            return Err(crate::provider::unexpected(&body.chars().take(300).collect::<String>()));
+        }
+    }
+    if !parts.ended {
+        return Err(broke_off());
+    }
+    let carry = parts.carry();
+    let mut msg = crate::provider::validate_response(&parts.into_response(), "(streamed reply)")?;
+    if msg.get("tool_calls").is_some() && carry != json!({}) {
+        msg["_carry"] = carry;
+    }
+    Ok(msg)
 }
 
 /// One streamed Codex Responses call: text goes out as it arrives, and the complete stream is
@@ -380,6 +517,7 @@ pub(crate) fn chat_completions(
 pub(crate) fn codex(
     open: impl FnOnce() -> Result<ureq::Response, ProviderError> + Send + 'static,
     live: &mut Live<'_>,
+    parse: impl FnOnce(&[u8]) -> Result<Value, ProviderError>,
 ) -> Result<Value, ProviderError> {
     let mut raw = Vec::new();
     let mut lines = Lines::default();
@@ -422,11 +560,10 @@ pub(crate) fn codex(
             Ok(())
         })
     })?;
-    let msg = crate::provider::parse_codex_sse(&raw)?;
+    let msg = parse(&raw)?;
     let is_stream = raw.trim_ascii_start().first() != Some(&b'{');
     if is_stream && !ended {
-        return Err(ProviderError::retryable("the reply broke off before it was finished", true, None)
-            .of(ErrorKind::Offline));
+        return Err(broke_off());
     }
     if !said {
         if let Some(t) = msg.get("content").and_then(Value::as_str).filter(|t| !t.is_empty()) {

@@ -113,6 +113,13 @@ def fix_apk(path):
     path.chmod(0o400)
 
 
+def pack(z, path, name):
+    info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = (path.stat().st_mode & 0o777) << 16
+    z.writestr(info, path.read_bytes())
+
+
 def main(arch, out):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -187,6 +194,7 @@ def main(arch, out):
               "etc/apt/preferences.d"):
         (prefix / d).mkdir(parents=True, exist_ok=True)
     ours = Path(__file__).parent / "files"
+    own = sorted(str(f.relative_to(ours)) for f in ours.rglob("*") if f.is_file())
     for f in ours.rglob("*"):
         if f.is_file():
             to = prefix / f.relative_to(ours)
@@ -203,6 +211,10 @@ def main(arch, out):
     links, runs, total, files = [], [], 0, 0
     with zipfile.ZipFile(out / "base.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         left = []
+        # First, so that an app update can take these few files out without reading all the rest.
+        z.writestr("OURS.txt", "".join(f"{f}\n" for f in own))
+        for rel in own:
+            pack(z, prefix / rel, rel)
         for folder, dirs, names_ in os.walk(prefix, followlinks=False):
             dirs.sort()
             here = Path(folder)
@@ -219,10 +231,8 @@ def main(arch, out):
                     left.append(rel)
                 if p.stat().st_mode & 0o100:
                     runs.append(rel + "\n")
-                info = zipfile.ZipInfo(rel, (2026, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = (p.stat().st_mode & 0o777) << 16
-                z.writestr(info, data)
+                if rel not in own:
+                    pack(z, p, rel)
                 total += len(data)
                 files += 1
         z.writestr("SYMLINKS.txt", "".join(links))

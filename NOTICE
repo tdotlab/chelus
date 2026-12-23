@@ -15,8 +15,13 @@ Research). `chelus/guardrails.py`,
 `chelus/repetition.py` and `chelus/compaction.py` are rebuilt from Hermes's
 tool_guardrails, repetition_guard and context_compressor modules (same
 thresholds and rules, written independently).
-The starter skills under `skills/` are rewritten from Hermes's bundled skills of the
-same names (MIT, Copyright (c) 2025 Nous Research), adapted to Chelus's tools.
+Four of the starter skills under `skills/` (arxiv, grounded-citations,
+systematic-debugging, blocked-page-recovery) are rewritten from Hermes's bundled skills
+of the same names (MIT, Copyright (c) 2025 Nous Research), adapted to Chelus's tools.
+`skills/web/call-an-api/references/agentmail.md` is condensed from Hermes's optional
+AgentMail skill (MIT, same copyright), and `references/vercel.md` beside it from Vercel's
+own agent skills for deploying (Vercel, https://github.com/vercel-labs/agent-skills).
+The other starter skills are Chelus's own.
 It borrows design ideas:
 
 - the OpenAI-style tool schema and registry shape

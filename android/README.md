@@ -5,17 +5,22 @@ terminal, the home folder's files, memory, notes, skills, jobs and past conversa
 views in Java, no outside libraries, so nearly all of the download is the small Linux system it
 carries.
 
-**Where it stands:** chat works against a **stand-in**. `StandIn.java` plays a few scenes over the
-same messages the real `chelus app` will use ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)). It
-can't think, go online or run anything, and the app says so on screen. The Memory, Notes, Skills and
-Jobs pages are read-only and, for now, show the stand-in's made-up samples, labelled as such. The
-**terminal and Files are real**: bash, `apt` and `pkg` from a trimmed Termux, and the folder they work
-in. The first run, storage, running jobs and notifications are not built yet. An early build has been
-tried on one phone; the rest is emulators and tests.
+**Where it stands:** the app runs Chelus itself. `chelus app` ships inside the APK and talks to the
+screen over a pipe ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)), so chat, approvals, stop,
+history and search are real. You connect a model in the app: an API key for any of the services Chelus
+knows (OpenRouter, Anthropic, OpenAI, Google and more), another service by its address, or a ChatGPT
+sign-in. The app draws that list from what Chelus tells it, so a new service needs no change here. The
+terminal and Files share the same home folder and programs as chat. What has run on a real phone is
+in [`docs/STATUS.md`](../docs/STATUS.md).
+
+Not built: waking the phone for scheduled jobs (they run only while Chelus is open and the phone is
+awake), approval notifications, the storage and package screens, editing or deleting memory, notes,
+skills and jobs from their pages, loading more than the last 100 turns of a conversation, a lasting
+signing key, and upgrading the packages of the Linux base when the app updates.
 
 ## Get a test build
 
-Every push that touches `android/` builds one. On GitHub, open **Actions**, then **Android app**,
+Every push that touches `android/` or the Rust source builds one. On GitHub, open **Actions**, then **Android app**,
 then the newest run with a green check. Under **Artifacts**, `chelus-test-N-arm64.apk` is the app for
 nearly every phone of the last years, and `-arm32.apk` for small ones that still run 32-bit Android,
 like the Galaxy A10e (`-x64.apk` is for emulators). You have to be signed in to GitHub to download it.
@@ -26,58 +31,71 @@ cleared: remove the old app first. A lasting key has not been made yet.
 
 ## Build it yourself
 
-With JDK 17 and the Android SDK (platform 36):
+With JDK 17, the Android SDK (platform 36) and NDK, and Rust:
 
 ```sh
 cd android
-python3 base/build-base.py aarch64 app/src/arm64/assets   # needs dpkg-deb
+rustup target add aarch64-linux-android
+base/build-chelus.sh arm64                                # Chelus itself
+python3 base/build-base.py aarch64 app/src/arm64/assets   # the Linux base; needs dpkg-deb
 ./gradlew testArm64ReleaseUnitTest assembleArm64Release
 ```
 
-The APK lands in `app/build/outputs/apk/arm64/release/`, signed with your machine's debug key. Without
-the first line it still builds, and the terminal runs Android's own bare shell instead.
+For 32-bit phones use `arm32`, `armv7-linux-androideabi` and `arm`. The APK lands in
+`app/build/outputs/apk/arm64/release/`, signed with your machine's debug key. It refuses to package
+without Chelus. Without the base it still builds, and the terminal runs Android's own bare shell.
+
+To also run the tests that drive a real Chelus, build one for your machine (`cargo build`) and set
+`CHELUS_BIN` to it. Without that they are skipped.
 
 ## Code map (`app/src/main/java/com/chelus/`)
 
 - `link/`: everything that talks to Chelus, with no Android in it, so it's tested on a plain JVM.
-  `Link` is the pipe, `Chelus` the requests and events, `Conversation` what a chat looks like on
-  screen, `StandIn` the pretend other end.
+  `Link` is the pipe and `ProcessLink` the real one, to `chelus app`; `Chelus` is the requests and
+  events, `Conversation` what a chat looks like on screen, `Services` who can run the model and `Models`
+  what they offer. Tests use `StandIn`, a scripted other end.
 - `ui/`: colors and type (`Look`), the avatar (`AvatarState` decides, `Avatar` draws), the head that
   looks over the approval panel (`Peek`), Markdown (`Markdown`, `Prose`).
 - `MainActivity` is the only screen. `Header` stays put while chat and terminal trade places.
-  `Transcript`, `AskPanel` and `Composer` are the chat; `Drawer` is the sidebar; `Shelf` holds the
-  pages it opens (`Files`, and `Library` for memory, notes, skills and jobs); `Inside` is the page
-  behind the avatar; `Sheet` is the menus.
+  `Transcript`, `AskPanel` and `Composer` (with the model and its reasoning) are the chat; `Drawer` is the sidebar; `Shelf` holds the
+  pages it opens (`Files`, `ModelPages` for keys, signing in and picking a model, and `Library` for memory,
+  notes, skills and jobs); `Inside` is the page behind the avatar; `Sheet` is the menus.
+- `App` starts Chelus once the Linux base is unpacked, and tells it when the network changes. `Keep` is the foreground service that holds
+  the phone awake while Chelus works.
 - `term/`: `Base` unpacks the Linux system once, `Shell` is the one shell behind the terminal, and
   `Above` prints Chelus's commands above its prompt. `TerminalPane` is what you see of it.
 - `../terminal/` (module): Termux's terminal engine and view. Its README lists what was changed.
 - `../base/`: `build-base.py` makes the Linux system from Termux's prebuilt packages. `files/` is what
-  Chelus adds, above all `retarget`, which renames each package that `apt` installs later.
-- `ci/walk.py` taps through the app on an emulator, takes pictures and fails on a crash.
+  Chelus adds, above all `retarget`, which renames each package that `apt` installs later. An app
+  update replaces those few files in a system that is already unpacked, and nothing else in it.
+  `build-chelus.sh` cross-compiles Chelus to `jniLibs/<abi>/libchelus.so`: Android only unpacks and
+  runs files named like libraries.
+- `ci/walk.py` taps through the app on an emulator, with a pretend model, and fails on a crash.
   `ci/tools.py` runs the ARM builds of the Linux system on ARM machines, as the emulators are x86.
 
 ## The avatar
 
-Videos go in `app/src/main/assets/avatar/`, named for the state they show. There are none yet, so the
-avatar is a plain black circle. They play muted and looped (`milestone_level_up` once), cut to the
-circle from the middle of the frame, and stop while something covers them. With Android's animations
-turned off only the first frame shows.
+Videos are in `app/src/main/assets/avatar/`, named for the state they show: square H.264, 480 px,
+five seconds, on black. They play muted and looped (`milestone_level_up` once), cut to the circle from
+the middle of the frame, and stop while something covers them. With Android's animations turned off
+only the first frame shows. A still of the same turtle lies under them, and shows until the first
+frame, and whenever no video can play. These are the only binary files besides the font.
 
 | File | When | Without it |
 | --- | --- | --- |
-| `idle.mp4` | nothing is going on, or Chelus is waiting for an OK | black circle |
+| `idle.mp4` | nothing is going on, or Chelus is waiting for an OK | the still |
 | `working.mp4` | a turn or a job is under way | `idle` |
 | `connecting.mp4` | no answer from Chelus yet, or it is retrying the model | `idle` |
 | `making_something.mp4` | writing a file, a note or a skill | `working` |
-| `waiting_for_subagents.mp4` | never: Chelus has no subagents | `working` |
+| `waiting_for_subagents.mp4` | never: Chelus has no subagents, and there is no such video yet | `working` |
 | `milestone_level_up.mp4` | never: nothing calls `Avatar.play` yet | skipped |
 
 When several apply, `connecting` comes first, then a one-time state, then the order from
 `waiting_for_subagents` up to `working`. A state stays at least 0.7 s so quick tools don't make it
 flicker; `connecting` doesn't wait. A new state is a line in `AvatarState.Mood` and a rule for when.
 
-The turtle in the sidebar and behind the avatar is a still. It is kept as text (`assets/chelus_face.b64`, a WebP in
-base64), and `ui/Face.java` turns it back into a picture.
+The still is `app/src/main/assets/chelus_face.b64`, a webp written as text so that it can be pushed
+with tools that only carry text. `Face` decodes it; the sidebar shows only the head.
 
 ## Things that must stay as they are
 

@@ -13,7 +13,7 @@ This document lists what ships **out of the box** in Chelus, separate from exter
 | **Files** | `search_files` | Regex content search or glob filename search | None | No | No |
 | **Shell** | `run_shell` | Command execution in own process group (64 KB cap, 120s default; `background=true` detaches up to 30m) | **Asks** | No | Yes (fg only) |
 | **Shell** | `shell_jobs` | `list`, `log`, or `kill` detached background shell runs (up to 3 concurrent) | None | No | No |
-| **Device** | `battery_status` | Read battery level, charging state, health, temperature (uses Termux `termux-battery-status`) | None | No | Yes |
+| **Device** | `battery_status` | Read battery level, charging state, health, temperature (from the Android app, `/sys/class/power_supply`, or Termux's `termux-battery-status`) | None | No | Yes |
 | **Web** | `web_fetch` | SSRF-safe public HTTP(S) reader converting HTML to text + links | None | No | No |
 | **Web** | `web_search` | Web search (1–15 results); uses Brave Search if `brave.key` exists, else DuckDuckGo HTML | None | No | No |
 | **Memory** | `memory` | Persistent `MEMORY.md` (2,200 chars) & `USER.md` (1,375 chars) with secret/injection guard | None in chat* | No | No |
@@ -33,13 +33,13 @@ This document lists what ships **out of the box** in Chelus, separate from exter
 
 ## 2. Built-in subsystems
 
-- **Providers & Auth:** ChatGPT/Codex OAuth (device-code login, token refresh, `~/.codex/auth.json` import, live model picker), DeepSeek API (with thinking/reasoning), any OpenAI-compatible API (OpenRouter, Groq, etc.), and the experimental `local` profile (`llama-server` / Ollama / LM Studio, trimmed to 5 tools, no key required).
+- **Providers & Auth:** ChatGPT/Codex OAuth (device-code login, token refresh, `~/.codex/auth.json` import, live model picker), API keys for OpenRouter, Anthropic, OpenAI, Google Gemini, xAI, DeepSeek, Mistral, Groq, Moonshot AI and Z.ai (each with its own key file, model list, reasoning levels, streaming and tools), any other OpenAI-compatible API, and the experimental `local` profile (`llama-server` / Ollama / LM Studio, trimmed to 5 tools, no key required).
 - **Interactive Setup Hub:** `chelus setup` configures provider/auth, Telegram (token, owner ID, guests), web tools & Brave Search key, feature toggles & paths (`notes_dir`, `workdir`, `memory`, `compaction`, `skill_approval`), starter skills, and `~/.config/chelus/env` keys directly from the CLI.
 - **Telegram Bridge:** Long-polling HTTPS bot (no open ports), owner + optional guest allowlist, ephemeral photo/vision input (up to 10 MiB), inline-keyboard approval & `/pending` cards, diff previews for `edit_file`, outage countdown with `/stop`, and `/stats` runtime footer.
 - **Scheduled Jobs (Cron):** Intervals (`30m`, `every 2h`), one-shots (`in 30m`, ISO timestamps), weekdays, 5-field cron, pre-scripts in `~/.local/share/chelus/scripts/` (`.sh`/`.py`), `--no-agent` zero-token script delivery, `[SILENT]` suppression, missed-run catch-up, and retry backoff.
 - **Markdown Notes Vault:** Plain `.md` files with `[[wikilinks]]`, `#tags`, and YAML frontmatter compatible with Obsidian/Markor/Logseq, FTS5 search index cache, wikilink refactoring on rename, `.trash/`, and `/notes check` linter.
 - **Memory & Session Search:** Always-loaded `MEMORY.md` / `USER.md` plus FTS5 BM25 recall across archived/compacted history.
-- **Skills, `/learn`, Review & Curator:** Procedural `SKILL.md` library with revision undo history, pinning, static security scan, post-turn background review, weekly stale-skill archiving, and 4 starter skills compiled straight into the Rust binary (`arxiv`, `grounded-citations`, `systematic-debugging`, `blocked-page-recovery`).
+- **Skills, `/learn`, Review & Curator:** Procedural `SKILL.md` library with revision undo history, pinning, static security scan, post-turn background review, weekly stale-skill archiving, and 16 starter skills compiled into the binary: Chelus itself (`chelus-guide`, `scheduled-jobs`), the device (`device-check`, `keep-it-running`, `free-up-space`, `install-software`), knowledge (`notes`, `long-documents`), research (`arxiv`, `grounded-citations`), the web (`web-search`, `blocked-page-recovery`, `call-an-api`), software (`systematic-debugging`, `write-a-script`) and security (`secret-scrub`). See [SKILLS_AUDIT.md](SKILLS_AUDIT.md).
 - **Safety & Context Management:** Exact-SHA256 `Always` grants, loop/repetition guardrails, automatic history compaction, 64 KB shell bounds, output spilling to `~/.cache/chelus/spill/`, and secret redaction.
 
 ## 3. CLI & chat commands

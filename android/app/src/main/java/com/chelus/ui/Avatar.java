@@ -16,6 +16,7 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 import java.io.IOException;
 import java.util.HashSet;
@@ -24,7 +25,8 @@ import java.util.Set;
 /**
  * Chelus's face: a circle that plays the video for what Chelus is doing. The videos are
  * {@code assets/avatar/<state>.mp4}, named as in {@link AvatarState.Mood}. A state without one
- * borrows another's, and with none at all the circle stays plain black.
+ * borrows another's. Under the video lies the still turtle ({@link Face}), so there is a face before
+ * the first frame, and when no video can play.
  */
 public final class Avatar extends FrameLayout implements TextureView.SurfaceTextureListener {
 
@@ -64,8 +66,14 @@ public final class Avatar extends FrameLayout implements TextureView.SurfaceText
             public void getOutline(View v, Outline o) { o.setOval(0, 0, v.getWidth(), v.getHeight()); }
         });
         setClipToOutline(true);
+        ImageView still = new ImageView(c);
+        still.setImageBitmap(Face.get(c));
+        still.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        addView(still, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         if (!have.isEmpty()) {
             film = new TextureView(c);
+            // Until it has a frame it lets the still show through.
+            film.setOpaque(false);
             film.setSurfaceTextureListener(this);
             addView(film, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         }
@@ -100,7 +108,7 @@ public final class Avatar extends FrameLayout implements TextureView.SurfaceText
         long hold = state.holds(now);
         if (hold > 0) postDelayed(apply, hold);
 
-        // Back to the plain circle only when there is nothing to show, not over the last frame.
+        // Back to the still only when there is no video to show. A paused one keeps its last frame.
         if (want == null && film != null && surface != null) film.setAlpha(0);
         if (!seen || resting || surface == null || want == null) {
             release();

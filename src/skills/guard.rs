@@ -118,7 +118,7 @@ fn patterns() -> &'static [Pattern] {
                 category: "secret",
                 label: "contains what looks like an API key or token",
                 // Audit fix H10: expanded prefixes, never negation-demoted!
-                re: Regex::new(r"(?:\bsk-[A-Za-z0-9_-]{16,}|\bsk_(?:live|test)_[A-Za-z0-9]{16,}|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{22,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}|\bhf_[A-Za-z0-9]{20,}|\bglpat-[A-Za-z0-9_-]{20,}|\bgsk_[A-Za-z0-9]{20,}|\b\d{6,12}:[A-Za-z0-9_-]{30,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})").unwrap(),
+                re: Regex::new(r"(?:\bsk-[A-Za-z0-9_-]{16,}|\bsk_(?:live|test)_[A-Za-z0-9]{16,}|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{22,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}|\bhf_[A-Za-z0-9]{20,}|\bglpat-[A-Za-z0-9_-]{20,}|\bgsk_[A-Za-z0-9]{20,}|\bxai-[A-Za-z0-9]{20,}|\b\d{6,12}:[A-Za-z0-9_-]{30,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})").unwrap(),
                 allow_negation: false,
             },
             Pattern {
@@ -132,7 +132,7 @@ fn patterns() -> &'static [Pattern] {
                 severity: Severity::Critical,
                 category: "exfiltration",
                 label: "reads Chelus's key, token or history files",
-                re: Regex::new(r"(?i)(?:deepseek\.key|telegram\.token|telegram_user_id|brave\.key|history\.sqlite3|\.config/chel[uy]s|\.local/share/chel[uy]s|CHELUS_CONFIG_DIR|CHELUS_DATA_DIR|DEEPSEEK_API_KEY|persona-local\.md|\.ssh/id_)").unwrap(),
+                re: Regex::new(r"(?i)(?:(?:deepseek|openrouter|anthropic|openai|gemini|xai|mistral|groq|moonshot|zai|custom)\.key|telegram\.token|telegram_user_id|brave\.key|history\.sqlite3|\.config/chel[uy]s|\.local/share/chel[uy]s|CHELUS_CONFIG_DIR|CHELUS_DATA_DIR|DEEPSEEK_API_KEY|persona-local\.md|\.ssh/id_)").unwrap(),
                 allow_negation: true,
             },
             Pattern {

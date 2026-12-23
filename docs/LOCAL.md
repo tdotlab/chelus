@@ -2,18 +2,18 @@
 
 **Experimental.** Chelus normally sends every model call to DeepSeek or another API. With `profile = "local"` it talks to a small model running on the phone itself, through llama.cpp's `llama-server`. Nothing leaves the phone, and nothing costs money, but the model is tiny and slow: treat it as a fallback that can read files, run approved commands and answer simple questions, not as a replacement for the cloud model.
 
-The full profile is unchanged and stays the default. Switching back is one line in `config.toml`.
+The measurements below were taken with the Python edition, now [Chelus Legacy](../legacy/README.md), and have not been repeated with the Rust binary. The full profile is unchanged and stays the default. Switching back is one line in `config.toml`.
 
 ## What changes
 
 A 0.8B model drowns in Chelus's full prompt (about 7,000 tokens of instructions and 30 tool schemas), and a phone reads prompt text at about 9 tokens a second. The local profile cuts the first request to about 730 tokens:
 
 - **Five tools:** `list_dir`, `read_file`, `write_file`, `run_shell` and `battery_status`, with short schemas. `write_file` and `run_shell` still go through the approval card, the same as on the full profile; the file tools keep their limits.
-- **A short prompt:** [persona_local.md](../chelus/persona_local.md) plus one line about approvals (and one for guests). Put your own in `~/.config/chelus/persona-local.md`. `persona.md` is not used.
+- **A short prompt:** [local.md](../src/personas/local.md) plus one line about approvals (and one for guests). Put your own in `~/.config/chelus/persona-local.md`. `persona.md` is not used.
 - **Off:** skills, memory, notes, web, scheduling tools, session search, the background reviews and compaction. `/learn` says it needs the full profile.
 - **`read_file`** puts a `[path, N lines]` line in front of a whole file, which kept the small model from confusing one file with another (10 of 16 runs right instead of 3 in one tuning test).
 
-Settings the profile changes, unless `config.toml` sets them itself (the list is `LOCAL_DEFAULTS` in [config.py](../chelus/config.py)):
+Settings the profile changes, unless `config.toml` sets them itself (the list is `apply_profile` in [config.rs](../src/config.rs)):
 
 | Setting | Local | Why |
 |---|---|---|
@@ -67,4 +67,3 @@ Typical mistakes: wrong answers about a file it has just read (asked which list 
 ## Not yet done
 
 - **Prompt cache across server restarts:** llama-server keeps the cached prompt only while it runs. Saving and restoring the slot (`--slot-save-path`) would make the first turn after a restart cheap.
-- **Any API key provider in the setup flow:** the full profile already talks to any OpenAI-compatible API (see the README); there's no guided setup for it.

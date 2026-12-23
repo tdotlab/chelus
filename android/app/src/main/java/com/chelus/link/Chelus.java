@@ -20,7 +20,7 @@ import java.util.Set;
  * date. Lives as long as the app process, so turning the phone or leaving the screen loses nothing.
  * Main thread only; {@link Later} brings what the link says over to it.
  */
-public final class Chelus {
+public final class Chelus implements Link.Ear {
 
     public interface Watcher {
         /** Something about the open conversation or its state changed. */
@@ -44,36 +44,35 @@ public final class Chelus {
         void got(JSONObject result, Conversation.Problem problem);
     }
 
-    /** Which model does the thinking. */
+    /** Which model Chelus is set to use, and whether it can: from {@code hello} and later changes. */
     public static final class Model {
-        public final String provider, name, reasoning;
-        /** False until there is a key or a sign-in for it. */
-        public final boolean ready;
-        /** Why it isn't ready, or null. */
-        public final Conversation.Problem problem;
+        public String provider = "", name = "", reasoning = "";
+        /** What a person calls the provider. */
+        public String service = "";
+        /** There is a sign-in or a key for it. */
+        public boolean ready;
 
-        Model(JSONObject o) {
-            provider = text(o, "provider");
-            name = text(o, "model");
-            reasoning = text(o, "reasoning");
-            problem = o.has("problem") ? Conversation.Problem.from(o.optJSONObject("problem")) : null;
-            ready = o.optBoolean("ready", true);
+        static Model from(JSONObject o) {
+            Model m = new Model();
+            if (o == null) return m;
+            m.provider = text(o, "provider");
+            m.service = text(o, "provider_name");
+            m.name = text(o, "model");
+            m.reasoning = text(o, "reasoning");
+            m.ready = o.optBoolean("ready");
+            return m;
         }
     }
 
-    /** How the sign-in that was started ended: "done", or the problem. */
-    public interface SignIn {
-        void ended(String state, Conversation.Problem problem);
-    }
+    /** A ChatGPT sign-in: the code to type on the web, and how it went. */
+    public static final class SignIn {
+        public String code = "", url = "";
+        /** Empty while waiting, then done, failed, expired or cancelled. */
+        public String state = "";
+        public String problem = "";
 
-    /** A message that is waiting for Chelus to be there. */
-    private static final class Held {
-        String words, screen;
-        List<String> files;
+        public boolean waiting() { return state.isEmpty(); }
     }
-
-    /** Dying again this soon after a start means it won't get better by itself. */
-    private static final long SOON_S = 20;
 
     public static final class Row {
         public long id;
@@ -100,6 +99,23 @@ public final class Chelus {
     private static final Set<String> MAKES = new HashSet<>(Arrays.asList(
             "write_file", "edit_file", "note_write", "note_edit", "skill_manage"));
 
+    /** A connection that comes back within this long was never worth a word. */
+    static final long HUSH_MS = 5000;
+    /** Chelus is brought back by itself at most once in this long, so one that keeps dying is seen. */
+    static final long REVIVE_MS = 60_000;
+
+    /** A message typed before Chelus could take it. */
+    private static final class Held {
+        final String words, screen;
+        final List<String> files;
+
+        Held(String words, List<String> files, String screen) {
+            this.words = words;
+            this.files = files;
+            this.screen = screen;
+        }
+    }
+
     /** How the phone writes a time of day. Android knows, this class does not. */
     public interface Clock { String time(double seconds); }
 
@@ -114,6 +130,8 @@ public final class Chelus {
     private final Map<Long, String> busy = new HashMap<>();
     /** Turns that can't reach the model and will try again. */
     private final Set<String> retrying = new HashSet<>();
+    /** Turns whose first lost connection hasn't been mentioned, with the event that would say it. */
+    private final Map<String, JSONObject> hushed = new HashMap<>();
     /** Steps under way that are writing something, and whose conversation each is in. */
     private final Map<String, Long> making = new HashMap<>();
     private final Set<String> jobs = new HashSet<>();
@@ -121,110 +139,148 @@ public final class Chelus {
     private String folder;
     private Watcher watcher;
     private Commands commands;
-    private SignIn signIn;
-    private Runnable work;
-    private final List<Held> held = new ArrayList<>();
-    /** What ended a turn halfway, to say so once the conversation is back. */
-    private Conversation.Problem cut;
-    /** Goes up with every start, so an answer or an ending from an earlier one is told apart. */
-    private int life;
-    private boolean started;
-    private long startedAt = -SOON_S;
+    private Runnable activity;
+    private boolean started, greeted, front, revived;
+    /** Counts starts, so an answer to an earlier one is known for what it is. */
+    private int starts;
+    private Held held;
+    /** Conversations Chelus was working in when it went away. */
+    private final Set<Long> cut = new HashSet<>();
+    private JSONObject battery;
 
     public Conversation open = new Conversation(0);
-    public final boolean standIn;
     public String version = "";
+    public Model model = new Model();
+    /** The models last listed, or null when nobody asked since the service changed. */
+    private Models offered;
+    /** The sign-in under way or last tried, or null. */
+    public SignIn signIn;
     public boolean connected;
     /** It was there and is gone, or never answered properly. Not connected and not lost is starting up. */
     public boolean lost;
-    /** Why it is lost, or null. */
-    public Conversation.Problem trouble;
-    /** Null until Chelus has said. The stand-in has none. */
-    public Model model;
 
     public Chelus(Link link, Later main, Clock clock, String home) {
         this.link = link;
         this.main = main;
         this.clock = clock;
         folder = home;
-        standIn = link.pretends();
     }
 
     public void watch(Watcher w) { watcher = w; }
-
-    /** Hears about every change, whether a screen is up or not. */
-    public void onWork(Runnable r) { work = r; }
 
     public void commands(Commands c) { commands = c; }
 
     /** Does nothing if another screen has taken over since. */
     public void unwatch(Watcher w) { if (watcher == w) watcher = null; }
 
+    /** Called on every change, screen or no screen, so the app can stay awake while there is work. */
+    public void onActivity(Runnable r) { activity = r; }
+
     public void start() {
         started = true;
-        startedAt = seconds();
         lost = false;
-        trouble = null;
-        int mine = ++life;
-        link.start(new Link.Ear() {
-            @Override public void line(String json) { main.after(0, () -> { if (mine == life) take(json); }); }
-
-            @Override public void closed(String why) { main.after(0, () -> { if (mine == life) ended(why); }); }
-        });
+        connected = false;
+        greeted = false;
+        int mine = ++starts;
+        link.start(this);
         request("hello", json("protocol", 1, "app", "0.1", "folder", folder), (r, p) -> {
-            if (r == null) { gone(p, false); return; }
+            if (mine != starts) return;
+            if (r == null) { lost = true; open.cutOff(p); tell(); return; }
             connected = true;
+            greeted = true;
             version = r.optString("chelus");
-            learn(r);
+            model = Model.from(r.optJSONObject("model"));
+            JSONObject why = r.optJSONObject("model") == null ? null : r.optJSONObject("model").optJSONObject("problem");
+            if (why != null) model.ready = false;
+            JSONArray running = r.optJSONArray("running");
+            for (int i = 0; running != null && i < running.length(); i++) {
+                JSONObject t = running.optJSONObject(i);
+                if (t != null) busy.put(t.optLong("session"), t.optString("turn"));
+            }
+            if (battery != null) request("device.battery", battery, (x, y) -> {});
             JSONArray a = r.optJSONArray("approvals");
             for (int i = 0; a != null && i < a.length(); i++) {
                 Conversation.Ask ask = new Conversation.Ask(a.optJSONObject(i));
                 asks.put(ask.session, ask);
             }
-            JSONArray on = r.optJSONArray("running");
-            for (int i = 0; on != null && i < on.length(); i++) {
-                JSONObject o = on.optJSONObject(i);
-                if (o != null) busy.put(o.optLong("session"), o.optString("turn"));
-            }
-            // After a restart the person stays where they were.
-            openChat(open.id != 0 ? open.id : r.optLong("session"));
+            // Back to where the person was, if there was such a place.
+            long latest = r.optLong("session");
+            if (open.id > 0 && open.id != latest) openChat(open.id, latest);
+            else openChat(latest);
+            tell();
         });
         tell();
     }
 
-    /** False until the tools it needs are there. */
-    public boolean started() { return started; }
+    /**
+     * Starts Chelus again if it's gone, or with {@code anyway} even if it isn't. The conversation
+     * stays on screen meanwhile, and the same one is open afterwards.
+     */
+    public void restart(boolean anyway) {
+        if (!started || !lost && !anyway) return;
+        link.stop();
+        connected = greeted = false;
+        starts++;
+        noteWork();
+        List<Answer> left = new ArrayList<>(waiting.values());
+        forget();
+        open.quiet();
+        start();
+        for (Answer a : left) a.got(null, away());
+    }
 
-    /** Starts Chelus if it isn't there. Nothing happens if it is, or if it is on its way. */
-    public void wake() { if (started && !connected && lost) start(); }
+    /** The screen came to the front, or left it. */
+    public void front(boolean now) {
+        front = now;
+        if (!now) return;
+        // Android may have ended Chelus, and its connections, while the app was away.
+        if (lost) restart(false);
+        else wake();
+    }
 
-    private static long seconds() { return System.nanoTime() / 1_000_000_000L; }
+    /** The way to the network may have changed: old connections are no good, and waiting is over. */
+    public void wake() { if (connected) request("device.wake", new JSONObject(), (r, p) -> {}); }
 
-    /** An answer that says which model is in use now. */
-    private void learn(JSONObject r) {
-        JSONObject m = r.optJSONObject("model");
-        if (m != null) model = new Model(m);
+    private void noteWork() {
+        cut.addAll(busy.keySet());
+        if (open.turn != null) cut.add(open.id);
+        // These wait for an answer, and still will when Chelus is back.
+        cut.removeAll(asks.keySet());
+    }
+
+    /** Everything that was only true of the program that is gone. */
+    private void forget() {
+        retrying.clear();
+        hushed.clear();
+        making.clear();
+        jobs.clear();
+        busy.clear();
+        asks.clear();
+        waiting.clear();
+        live.clear();
+        if (signIn != null && signIn.waiting()) {
+            signIn.state = "failed";
+            signIn.problem = "Chelus stopped before the sign-in finished.";
+        }
     }
 
     // ---- What the screens ask for
 
-    public void openChat(long id) {
-        if (!connected) return;
+    public void openChat(long id) { openChat(id, 0); }
+
+    /** With another to open if this one is gone, or 0. */
+    private void openChat(long id, long otherwise) {
         Conversation running = live.get(id);
         if (running != null && running.turn != null) { settle(running); return; }
         request("chat.open", json("session", id, "limit", 100), (r, p) -> {
-            if (r == null) {
-                open.problem(p);
-                deliver();
-                tell();
-                return;
-            }
+            if (r == null && otherwise > 0) { openChat(otherwise); return; }
+            if (r == null) { open.problem(p); tell(); return; }
             Conversation c = new Conversation(id);
             c.load(r);
             c.ask = asks.get(id);
             c.turn = busy.get(id);
-            if (cut != null && c.ask == null && c.turn == null && id == open.id) c.problem(cut);
-            cut = null;
+            if (cut.remove(id) && c.turn == null && c.ask == null)
+                c.problem(new Conversation.Problem("cut", "Chelus was stopped in the middle of this.", 0));
             settle(c);
         });
     }
@@ -233,19 +289,18 @@ public final class Chelus {
         if (open.turn == null) live.remove(open.id);
         open = c;
         live.put(c.id, c);
-        deliver();
         if (watcher != null) watcher.opened();
+        if (held == null || !connected) return;
+        Held h = held;
+        held = null;
+        send(h.words, h.files, h.screen);
     }
 
-    /** Sends what the person said while Chelus wasn't there. */
-    private void deliver() {
-        List<Held> now = new ArrayList<>(held);
-        held.clear();
-        for (Held h : now) send(h.words, h.files, h.screen);
-    }
+    /** A message is waiting for Chelus to be there. */
+    public boolean holdsMessage() { return held != null; }
 
     public void newChat() {
-        if (!connected) { wake(); return; }
+        if (!connected) return;
         request("chat.new", new JSONObject(), (r, p) -> {
             if (r == null) { open.problem(p); tell(); return; }
             openChat(r.optLong("session"));
@@ -287,12 +342,9 @@ public final class Chelus {
         }
         open.you(text.toString()).screen = screen == null ? "" : folder;
         if (!connected) {
-            Held h = new Held();
-            h.words = words;
-            h.files = new ArrayList<>(files);
-            h.screen = screen;
-            held.add(h);
-            wake();
+            // It goes out once Chelus is up and the conversation is open again.
+            held = new Held(words, new ArrayList<>(files), screen);
+            if (lost) restart(false);
             tell();
             return;
         }
@@ -301,7 +353,10 @@ public final class Chelus {
 
     /** Sends the last thing the person said again, without repeating it on screen. */
     public void retry() {
-        if (!connected) { wake(); return; }
+        if (lost) {
+            restart(false);
+            return;
+        }
         Conversation to = open;
         for (int i = to.items.size() - 1; i >= 0; i--) {
             Conversation.Item it = to.items.get(i);
@@ -352,6 +407,83 @@ public final class Chelus {
         });
     }
 
+    // ---- The model
+
+    /** Any request whose answer a screen reads for itself: keys, models, signing out. */
+    public void call(String method, JSONObject params, Answer a) {
+        if (!connected) { a.got(null, away()); return; }
+        request(method, params, (r, p) -> {
+            if (r != null && r.optJSONObject("model") != null) model = Model.from(r.optJSONObject("model"));
+            // Another service has other models, and so may another key.
+            if (r != null && (method.equals("key.save") || method.equals("provider.use"))) offered = null;
+            if (r != null && method.equals("signin.out")) {
+                signIn = null;
+                if (model.provider.equals("codex")) model.ready = false;
+            }
+            a.got(r, p);
+            tell();
+        });
+    }
+
+    /** The models last listed for the service in use, or null. */
+    public Models offered() { return offered != null && offered.provider.equals(model.provider) ? offered : null; }
+
+    /** Asks which models there are. {@link #offered()} then has them. */
+    public void listModels(Answer a) {
+        String provider = model.provider;
+        call("model.list", new JSONObject(), (r, p) -> {
+            if (r != null) offered = new Models(provider, r);
+            a.got(r, p);
+        });
+    }
+
+    /** Changes the model, the reasoning level or both. Null leaves one as it is. */
+    public void choose(String name, String reasoning, Answer a) {
+        JSONObject o = new JSONObject();
+        try {
+            if (name != null) o.put("model", name);
+            if (reasoning != null) o.put("reasoning", reasoning);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        call("model.set", o, a);
+    }
+
+    /** Starts a ChatGPT sign-in. {@link #signIn} then holds the code, and later how it went. */
+    public void signIn(Answer a) {
+        call("signin.start", new JSONObject(), (r, p) -> {
+            if (r != null) {
+                signIn = new SignIn();
+                signIn.code = text(r, "code");
+                signIn.url = text(r, "url");
+            }
+            a.got(r, p);
+        });
+    }
+
+    public void cancelSignIn() {
+        if (signIn == null || !signIn.waiting()) return;
+        signIn.state = "cancelled";
+        call("signin.cancel", new JSONObject(), (r, p) -> {});
+    }
+
+    private void signedIn(JSONObject o) {
+        if (signIn == null) return;
+        signIn.state = text(o, "state");
+        JSONObject error = o.optJSONObject("error");
+        signIn.problem = error == null ? "" : text(error, "message");
+        if (o.optJSONObject("model") != null) model = Model.from(o.optJSONObject("model"));
+    }
+
+    /** The phone's battery, which only Android knows. Chelus's battery tool answers from it. */
+    public void battery(int percent, boolean charging, double temperature) {
+        battery = json("percent", percent, "charging", charging, "temperature", temperature);
+        if (connected) request("device.battery", battery, (r, p) -> {});
+    }
+
+    /** True while losing the app's process would lose work: a turn, a job or a sign-in under way. */
+    public boolean holding() { return connected && (working() || signIn != null && signIn.waiting()); }
+
     public boolean busy(long session) { return busy.containsKey(session); }
 
     public boolean asking(long session) { return asks.containsKey(session); }
@@ -390,53 +522,37 @@ public final class Chelus {
         request(method, json("name", name), (r, p) -> to.got(r == null ? null : text(r, "text"), p));
     }
 
-    // ---- The model
-
-    /** One of the setup requests. An answer that names the model in use is taken note of here. */
-    public void setUp(String method, JSONObject params, Answer to) {
-        if (!connected) { to.got(null, away()); return; }
-        request(method, params, (r, p) -> {
-            if (r != null) {
-                learn(r);
-                tell();
-            }
-            to.got(r, p);
-        });
+    private Conversation.Problem away() {
+        return new Conversation.Problem("gone", lost ? "Chelus isn't running." : "Chelus is still starting.", 0);
     }
-
-    /** Who hears how a sign-in ended. There is one at a time. */
-    public void onSignIn(SignIn s) { signIn = s; }
-
-    private static Conversation.Problem away() { return new Conversation.Problem("gone", "Chelus isn't running.", 0); }
 
     // ---- What arrives
 
-    /** The other end went away by itself. */
-    private void ended(String why) {
-        // Android may have ended it to get memory back. Once is an accident; twice in a row is not.
-        boolean again = !standIn && seconds() - startedAt > SOON_S;
-        gone(new Conversation.Problem("gone", why, 0), again);
-        if (again) start();
-    }
+    @Override
+    public void line(String json) { main.after(0, () -> take(json)); }
 
-    private void gone(Conversation.Problem why, boolean again) {
-        connected = false;
-        lost = true;
-        trouble = why;
-        retrying.clear();
-        making.clear();
-        jobs.clear();
-        busy.clear();
-        asks.clear();
-        waiting.clear();
-        live.clear();
-        // What was said into the void stays on screen, with the reason under it.
-        if (open.turn != null) cut = why;
-        if (open.turn != null || !held.isEmpty() || !again && !open.items.isEmpty()) open.cutOff(why);
-        open.ask = null;
-        held.clear();
-        if (signIn != null) signIn.ended("failed", why);
-        tell();
+    @Override
+    public void closed(String why) {
+        main.after(0, () -> {
+            boolean was = connected, busyNow = working() || signIn != null && signIn.waiting();
+            connected = false;
+            greeted = false;
+            lost = true;
+            starts++;
+            noteWork();
+            // Whoever is still waiting for an answer gets one.
+            List<Answer> left = new ArrayList<>(waiting.values());
+            forget();
+            // Nobody has to hear that an idle Chelus was ended. It is back before it's needed.
+            if (was && !busyNow) open.quiet();
+            else open.cutOff(new Conversation.Problem("gone", why, 0));
+            for (Answer a : left) a.got(null, away());
+            if (was && front && !revived) {
+                revived = true;
+                main.after(REVIVE_MS, () -> revived = false);
+                restart(false);
+            } else tell();
+        });
     }
 
     private void take(String line) {
@@ -455,21 +571,17 @@ public final class Chelus {
             else a.got(null, Conversation.Problem.from(o.optJSONObject("error")));
             return;
         }
-        if (event.equals("signin.state")) {
-            learn(o);
-            if (signIn != null) signIn.ended(o.optString("state"),
-                    o.has("error") ? Conversation.Problem.from(o.optJSONObject("error")) : null);
-            tell();
-            return;
-        }
-        if (event.equals("background.done")) {
-            open.note(text(o, "text"));
-            tell();
-            return;
-        }
         JSONObject asked = o.optJSONObject("approval");
         long session = event.equals("approval.asked") && asked != null ? Conversation.session(asked) : Conversation.session(o);
         switch (event) {
+            case "signin.state":
+                signedIn(o);
+                tell();
+                return;
+            case "background.done":
+                open.note(text(o, "text"));
+                tell();
+                return;
             case "turn.start": busy.put(session, o.optString("turn")); break;
             case "turn.done": case "turn.stopped": case "turn.failed":
                 busy.remove(session);
@@ -497,9 +609,14 @@ public final class Chelus {
             }
             default:
         }
-        // Anything more from a turn means it is no longer waiting.
-        if (event.equals("turn.waiting")) retrying.add(o.optString("turn"));
-        else if (o.has("turn")) retrying.remove(o.optString("turn"));
+        if (event.equals("turn.waiting")) {
+            if (hush(o)) return;
+            retrying.add(o.optString("turn"));
+        } else if (o.has("turn")) {
+            // Anything more from a turn means it is no longer waiting.
+            retrying.remove(o.optString("turn"));
+            hushed.remove(o.optString("turn"));
+        }
         command(event, o);
         Conversation c = live.get(session);
         if (c == null && event.equals("notice")) c = open;
@@ -507,6 +624,26 @@ public final class Chelus {
         boolean changed = c.apply(o);
         if (c.turn == null && c != open) live.remove(session);
         if (changed && c == open || !event.endsWith(".delta")) tell();
+    }
+
+    /**
+     * A phone that just woke up, or changed networks, often needs a second try. The first lost
+     * connection of a turn is kept quiet, unless it is still lost a few seconds later or fails again.
+     */
+    private boolean hush(JSONObject o) {
+        String turn = o.optString("turn");
+        JSONObject why = o.optJSONObject("error");
+        String type = why == null ? "offline" : why.optString("type");
+        if (retrying.contains(turn) || hushed.remove(turn) != null) return false;
+        if (o.optBoolean("said") || !type.equals("offline") && !type.equals("timeout")) return false;
+        hushed.put(turn, o);
+        main.after(HUSH_MS, () -> {
+            if (hushed.get(turn) != o) return;
+            put(o, "said", true);
+            hushed.remove(turn);
+            take(o.toString());
+        });
+        return true;
     }
 
     private void command(String event, JSONObject o) {
@@ -538,11 +675,13 @@ public final class Chelus {
     }
 
     private void tell() {
-        if (work != null) work.run();
         if (watcher != null) watcher.changed();
+        if (activity != null) activity.run();
     }
 
     private void request(String method, JSONObject params, Answer a) {
+        // Chelus must hear hello first, and before start() there is nobody to hear anything.
+        if (!greeted && !method.equals("hello")) { a.got(null, away()); return; }
         long id = ++requests;
         waiting.put(id, a);
         link.write(json("id", id, "method", method, "params", params).toString());

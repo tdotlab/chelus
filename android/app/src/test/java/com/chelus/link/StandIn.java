@@ -11,15 +11,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Pretends to be Chelus, so every screen can be tried without a model or an account. It speaks the same messages over the same link, runs nothing, reads nothing and has no
- * network. It says so in its first answer ("stand_in"), and the app shows that to the person.
+ * A pretend Chelus for tests: it speaks the same messages over the same link and acts out scenes,
+ * so the app's side of the link can be tested on a clock the test turns by hand. Nothing of it
+ * ships in the app. {@link RealChelusTest} runs the real program.
  *
- * Certain words in a message pick a scene: see {@link #SCENES}. The emulator tests play them, and it
- * steps in when a build comes without the real program.
+ * Certain words in a message pick a scene: see {@link #SCENES}.
  */
 public final class StandIn implements Link {
 
-    /** What the empty screen offers to send. Each one shows a different part of the app. */
+    /** Each one shows a different part of the app. */
     public static final String[] SCENES = {
             "What's eating my storage?",
             "Write me something long",
@@ -67,9 +67,6 @@ public final class StandIn implements Link {
         this.now = now;
         seed();
     }
-
-    @Override
-    public boolean pretends() { return true; }
 
     @Override
     public void start(Ear ear) { this.ear = ear; }
@@ -267,7 +264,7 @@ public final class StandIn implements Link {
             if (!output.isEmpty()) run(() -> out(json("event", "step.output", "step", id, "text", output)));
             run(() -> {
                 put(row, "status", status);
-                put(row, "status", status);
+                put(row, "ok", status.equals("done"));
                 put(row, "summary", summary);
                 chat.rows.add(row);
                 out(json("event", "step.end", "step", id, "status", status, "summary", summary, "exit_code", exit));
@@ -315,7 +312,7 @@ public final class StandIn implements Link {
                     if (!yes) {
                         String said = command.isEmpty() ? title : command;
                         chat.rows.add(json("kind", "step", "turn", turn, "step", step, "title", said, "tool", tool,
-                                "status", "denied", "summary", "You said no",
+                                "status", "denied", "ok", false, "summary", "You said no",
                                 "approval", json("choice", "deny")));
                         out(json("event", "step.end", "step", step, "status", "denied", "summary", "You said no"));
                     }
@@ -361,7 +358,7 @@ public final class StandIn implements Link {
                     .say("Your Downloads folder, mostly. It holds 4.1 GB, and 1.6 GB of that is five old installers. "
                             + "Those apps are already on the phone, so the files do nothing now. The rest is video.")
                     .pause(300)
-                    .ask("run_shell", "Run a shell command on the phone", "rm tenrex-*.apk lemux-*.apk",
+                    .ask("run_shell", "Run a shell command", "rm tenrex-*.apk lemux-*.apk",
                             "~/storage/downloads", "$ rm tenrex-*.apk lemux-*.apk\n(timeout: 120s)",
                             "These are five old installers, and deleting them frees 1.6 GB.", true, yes -> {
                                 Scene n = then(chat);
@@ -375,7 +372,7 @@ public final class StandIn implements Link {
             s.step("Read bin/backup-notes", "12 lines", 500, "done")
                     .say("The backup sends your notes even when nothing changed. I can make it check first.")
                     .pause(200)
-                    .ask("edit_file", "Edit a file on the phone", "", "",
+                    .ask("edit_file", "Edit a file", "", "",
                             "File: bin/backup-notes\n  #!/bin/sh\n  set -e\n+ [ notes -nt .last-backup ] || exit 0\n"
                                     + "  tar czf notes.tgz notes\n- scp notes.tgz backup:notes/\n"
                                     + "+ scp notes.tgz backup:notes/$(date +%F).tgz\n+ touch .last-backup\n  rm notes.tgz",
@@ -395,6 +392,10 @@ public final class StandIn implements Link {
         } else if (t.contains("lose the connection")) {
             s.shell("df -h /data", "/dev/block/dm-8  228G  222G  6.1G  98% /data\n", "6.1 GB free of 256 GB", 600, 0)
                     .run(() -> out(json("event", "turn.waiting", "turn", s.turn, "attempt", 1, "of", 2,
+                            "retry_at", now.seconds() + 2,
+                            "error", json("type", "offline", "message", "The phone lost its connection."))))
+                    .pause(2000)
+                    .run(() -> out(json("event", "turn.waiting", "turn", s.turn, "attempt", 2, "of", 2,
                             "retry_at", now.seconds() + 4,
                             "error", json("type", "offline", "message", "The phone lost its connection."))))
                     .pause(4000)
@@ -504,7 +505,7 @@ public final class StandIn implements Link {
     }
 
     private void did(Chat c, String title, String summary) {
-        c.rows.add(json("kind", "step", "turn", c.turn, "step", c.turn + "." + (++next), "title", title, "status", "done", "summary", summary));
+        c.rows.add(json("kind", "step", "turn", c.turn, "step", c.turn + "." + (++next), "title", title, "ok", true, "summary", summary));
     }
 
     private void said(Chat c, String text) {

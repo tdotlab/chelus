@@ -60,8 +60,6 @@ fn notes_can_be_written_found_saved_safely_and_binned() {
 fn skills_can_be_read_edited_deleted_and_brought_back() {
     let phone = Phone::new();
     let mut c = phone.hello();
-    // The starters are there from the first hello, as with every other way in.
-    assert!(c.ok("skill.list", json!({}))["skills"].as_array().unwrap().iter().any(|s| s["name"] == "arxiv"));
     let text = "---\nname: tea-brewing\ndescription: Brew loose tea well.\n---\n# Tea\n\nHeat water to 90 degrees.\n\n## When to Use\n\nTea.\n\n## Procedure\n\n1. Pour.\n";
     c.ok("skill.save", json!({ "name": "tea-brewing", "text": text }));
     let l = c.ok("skill.list", json!({}))["skills"].clone();
@@ -78,6 +76,22 @@ fn skills_can_be_read_edited_deleted_and_brought_back() {
     c.ok("skill.undo", json!({ "name": "tea-brewing" }));
     c.ok("skill.read", json!({ "name": "tea-brewing" }));
     assert_eq!(c.fails("skill.undo", json!({ "name": "nothing-here" })), "not_found");
+}
+
+#[test]
+fn the_first_hello_brings_the_starter_skills_once() {
+    let phone = Phone::new();
+    let names = |c: &mut Chelus| -> Vec<String> {
+        let l = c.ok("skill.list", json!({}));
+        l["skills"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect()
+    };
+    let mut c = phone.hello();
+    let first = names(&mut c);
+    assert!(first.len() > 10);
+    assert!(first.iter().any(|n| n == "notes") && first.iter().any(|n| n == "chelus-guide"));
+    c.ok("skill.delete", json!({ "name": first[0] }));
+    drop(c);
+    assert_eq!(names(&mut phone.hello()), first[1..], "a deleted starter stays deleted");
 }
 
 #[test]

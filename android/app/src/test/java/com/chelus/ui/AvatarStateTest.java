@@ -1,17 +1,38 @@
 package com.chelus.ui;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import com.chelus.ui.AvatarState.Mood;
 
 import org.junit.Test;
 
+import java.io.File;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Set;
 
 public class AvatarStateTest {
+
+    /** A misspelled file would silently play its fallback, so the names are checked here. */
+    @Test
+    public void everyVideoInTheAppIsNamedForAState() {
+        Set<String> names = new HashSet<>(), have = new HashSet<>();
+        for (Mood m : Mood.values()) names.add(m.file);
+        String[] files = new File("src/main/assets/avatar").list();
+        assertNotNull(files);
+        for (String f : files) {
+            assertTrue(f, f.endsWith(".mp4"));
+            have.add(f.substring(0, f.length() - 4));
+        }
+        assertTrue(have.toString(), names.containsAll(have));
+        for (Mood m : Mood.values()) {
+            assertEquals(m == Mood.WAITING_FOR_SUBAGENTS ? Mood.WORKING : m, AvatarState.clip(m, have));
+        }
+    }
 
     private final AvatarState state = new AvatarState();
 

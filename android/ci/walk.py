@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Walks through the app on a running emulator and takes a picture of each screen.
 
-    walk.py APK OUT_FOLDER [chat|terminal|real]
-
-"chat" and "terminal" run against the stand-in, which can play every kind of trouble. "real" runs
-Chelus itself, from the first start on, with model.py on this computer as its model.
+    walk.py APK OUT_FOLDER [chat|terminal]
 
 Installs the APK, taps what a person would tap, and fails if a screen doesn't show what it should
-or the app crashes. Only needs adb and Python's own library.
+or the app crashes. The app runs the real Chelus; only the model is pretend, served from here and
+reached through `adb reverse`, so no key or account is involved. Needs adb and Python's own
+library, and an emulator or other phone where `su 0` works.
 """
+import json
 import re
 import shlex
 import subprocess
@@ -16,12 +16,67 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PKG = "com.chelus"
 apk, out = sys.argv[1], Path(sys.argv[2])
 part = sys.argv[3] if len(sys.argv) > 3 else "all"
 out.mkdir(parents=True, exist_ok=True)
+MODEL = 3198
+KEY = "not-a-real-key"
+
+
+class Model(BaseHTTPRequestHandler):
+    """Just enough of the OpenAI way: a model list, and replies picked by what was asked."""
+
+    def log_message(self, *a):
+        pass
+
+    def head(self, code, kind):
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.end_headers()
+
+    def do_GET(self):
+        known = self.headers.get("Authorization", "") == f"Bearer {KEY}"
+        self.head(200 if known else 401, "application/json")
+        # As long as the lists of services that have everyone's models.
+        names = ["pretend-large", "pretend-small"] + [f"zz-maker/filler-{i}" for i in range(300)]
+        self.wfile.write(json.dumps({"data": [{"id": n} for n in names]} if known else {"error": {"message": "bad key"}}).encode())
+
+    def piece(self, delta, stop=None):
+        choice = {"index": 0, "delta": delta, "finish_reason": stop}
+        self.wfile.write(f"data: {json.dumps({'choices': [choice]})}\n\n".encode())
+        self.wfile.flush()
+
+    def do_POST(self):
+        last = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]
+        role, said = last["role"], str(last.get("content"))
+        self.head(200, "text/event-stream")
+        try:
+            if role == "tool":
+                denied = "denied" in said.lower()
+                self.piece({"content": "Left it alone." if denied else f"The shell said:\n```\n{said[:400]}\n```"})
+            elif "marker-screen" in said:
+                self.piece({"content": "I see your terminal."})
+            elif "something long" in said:
+                for i in range(150):
+                    self.piece({"content": f"Line {i} of a long answer.\n\n"})
+                    time.sleep(.1)
+                self.piece({"content": "That is all of it."})
+            elif "please run" in said:
+                command = "echo ran >> proof; command -v bash; echo from-the-shell"
+                call = {"name": "run_shell", "arguments": json.dumps({"command": command, "purpose": "To try it."})}
+                self.piece({"tool_calls": [{"index": 0, "id": f"c{time.time_ns()}", "function": call}]}, "tool_calls")
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
+            else:
+                self.piece({"content": "It works here."})
+            self.piece({}, "stop")
+            self.wfile.write(b"data: [DONE]\n\n")
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # Stopped from the app.
 
 
 def adb(*args, check=True, binary=False, timeout=90):
@@ -88,6 +143,28 @@ def type_(text):
     adb("shell", "input text " + shlex.quote(text.replace(" ", "%s")))
 
 
+def hide_keyboard():
+    if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        back()
+
+
+def fill(at, text):
+    """Types into the page's nth box, counted from the top."""
+    boxes = [n for n in nodes() if n.get("class") == "android.widget.EditText"]
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", boxes[at]["bounds"]))
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    time.sleep(.8)
+    type_(text)
+    time.sleep(.5)
+    hide_keyboard()
+
+
+def message(words):
+    tap("Message Chelus")
+    type_(words)
+    tap("Send")
+
+
 def enter(command):
     type_(command)
     adb("shell", "input", "keyevent", "ENTER")
@@ -125,11 +202,12 @@ count = 0
 
 
 def scroll_to(what):
-    """The list in the sidebar only shows what fits."""
+    """Lists only show what fits."""
     for _ in range(6):
         if find(what):
             return
-        box = next(n for n in nodes() if n.get("scrollable") == "true")
+        # The last one is on top of the others.
+        box = [n for n in nodes() if n.get("scrollable") == "true"][-1]
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", box["bounds"]))
         x = str((x1 + x2) // 2)
         adb("shell", "input", "swipe", x, str(y1 + (y2 - y1) * 3 // 4), x, str(y1 + (y2 - y1) // 4), "400")
@@ -156,28 +234,76 @@ def place(name):
 def new_chat():
     tap("Menu")
     tap("New conversation")
-    see("This isn't Chelus yet")
+    see("What can I do?")
 
 
-def as_root(command, check=True):
-    return adb("shell", "su", "0", "sh", "-c", shlex.quote(command), check=check)
+def connect():
+    """The first run: unpack, then give Chelus a model the way a person would."""
+    see("Connect a model", 300)
+    shot("first-run")
+    memory("at rest")
+    tap("Set up")
+    see("No model yet")
+    shot("model")
+    see("OpenRouter")
+    see("Anthropic")
+    tap("OpenRouter")
+    see("Get a key")
+    shot("openrouter")
+    back()
+    scroll_to("Another service")
+    tap("Another service")
+    fill(0, f"http://127.0.0.1:{MODEL}")
+    fill(1, "wrong-key")
+    tap("Check the key")
+    see("turned the key down", 40)
+    shot("wrong-key")
+    tap("Back")
+    scroll_to("Another service")
+    tap("Another service")
+    fill(0, f"http://127.0.0.1:{MODEL}")
+    fill(1, KEY)
+    tap("Check the key")
+    see("The key works. Pick a model.", 40)
+    see("pretend-small")
+    fill(0, "filler 299")
+    see("zz-maker/filler-299")
+    gone("pretend-small")
+    shot("pick-model")
+    adb("shell", "input", "keyevent", *["DEL"] * 20)  # The box still has the cursor.
+    tap("pretend-small")
+    see("What can I do?")
+    shot("empty")
+    # The other model, from the message box.
+    # As tall to touch as the button beside it.
+    pill, plus = ([int(n) for n in re.findall(r"\d+", see(w)["bounds"])] for w in ("Model and reasoning: pretend-small", "Attach a file or photo"))
+    if pill[3] - pill[1] < plus[3] - plus[1]:
+        raise SystemExit(f"the model button is too low to tap: {pill}")
+    tap("Model and reasoning: pretend-small")
+    see("pretend-large")
+    see("Search all 302 models")
+    shot("picker")
+    tap("Search all 302 models")
+    see("Search 302 models")
+    shot("all-models")
+    tap("pretend-large")
+    back()
+    see("Model and reasoning: pretend-large")
 
 
-def pretend():
-    """Asks the app for the stand-in, with a file only the app itself or root can make."""
-    as_root(f"cd /data/data/{PKG} && touch stand-in && chmod 644 stand-in && chcon $(ls -Zd . | awk '{{print $1}}') stand-in")
+def until(what, true, wait):
+    end = time.time() + wait
+    while time.time() < end:
+        if true():
+            return
+        time.sleep(1)
+    shot("failed")
+    raise SystemExit(f"never happened: {what}")
 
 
-def fill(field, text):
-    """Types over whatever is in the page's nth text field."""
-    see("Back")
-    n = [n for n in nodes() if n.get("class") == "android.widget.EditText" and n.get("text") != "Message Chelus"][field]
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n["bounds"]))
-    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-    time.sleep(.6)
-    adb("shell", "input", "keyevent", "MOVE_END")
-    adb("shell", "input", "keyevent", *["DEL"] * 60)
-    type_(text)
+def keeping():
+    """Whether the service that holds the phone awake is up."""
+    return f"{PKG}/.Keep" in adb("shell", "dumpsys", "activity", "services", PKG)
 
 
 def memory(when):
@@ -196,9 +322,13 @@ def log():
 
 
 def chat():
-    tap("What's eating my storage?")
-    shot("working")
-    see("Run a shell command on the phone", 40)
+    tap("What can you do on this phone?")
+    see("It works here.", 40)
+    shot("answered")
+
+    new_chat()
+    message("please run it")
+    see("Run a shell command", 40)
     time.sleep(.6)
     shot("ask")
     tap("More choices")
@@ -206,108 +336,88 @@ def chat():
     shot("ask-more")
     tap("Allow once")
     see("Ran one command you allowed")
-    see("Downloads is down to 2.5 GB", 30)
+    # Chat's commands get the same Linux tools as the terminal.
+    see("com.chelus/files/usr/bin/bash", 40)
     shot("allowed")
-    tap("Looked around in 3 steps")
-    see("du -sh ~/storage")
+    tap("Ran one command you allowed")
+    see("echo ran")
     shot("trail-open")
 
     new_chat()
-    tap("Write me something long")
-    time.sleep(2)
+    message("Write me something long")
+    time.sleep(3)
     shot("streaming")
     memory("while streaming")
-    see("you won't need it", 60)
+    see("That is all of it.", 90)
     shot("long")
+
+    # Going to another app doesn't cut an answer short, and nothing is kept running after it.
+    new_chat()
+    message("Write me something long")
+    time.sleep(2)
+    adb("shell", "input", "keyevent", "HOME")
+    until("the notice that Chelus is working", keeping, 15)
+    until("the end of that notice", lambda: not keeping(), 60)
+    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
+    see("That is all of it.")
 
     # A dump waits for the screen to hold still, so find where Stop will be before the text starts.
     new_chat()
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", see("Message Chelus")["bounds"]))
-    tap("Write me something long")
-    time.sleep(1)
-    adb("shell", "input", "tap", str(x2 + (y2 - y1) // 2), str((y1 + y2) // 2))
+    tap("Message Chelus")
+    type_("Write me something long")
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", see("Send")["bounds"]))
+    at = (str((x1 + x2) // 2), str((y1 + y2) // 2))
+    adb("shell", "input", "tap", *at)
+    time.sleep(2)
+    adb("shell", "input", "tap", *at)
     see("Stopped.")
     shot("stopped")
+    hide_keyboard()
 
     new_chat()
-    tap("Change a file for me")
-    see("Edit a file on the phone", 40)
+    message("please run it")
+    see("Run a shell command", 40)
     time.sleep(.6)
-    gone("More choices")
-    shot("ask-edit")
     tap("Deny")
-    see("the script stays as it was", 30)
-    see("You denied one change")
-    tap("You denied one change")
-    see("You said no")
+    see("Left it alone.", 30)
+    see("You denied one command")
     shot("denied")
 
-    new_chat()
-    tap("Try something that fails")
-    see("Give me its address", 40)
-    shot("failed-steps")
-
-    new_chat()
-    tap("Hit a rate limit")
-    time.sleep(4)
-    shot("rate-limit")  # The button counts down, so the screen won't hold still for a dump until it's done.
-    see("Try again", 60)
-    new_chat()
-    tap("Lose the connection")
-    time.sleep(2.5)
-    shot("waiting")
-    see("Still no connection", 30)
-    see("Try again")
-    shot("offline")
-
-    new_chat()
-    tap("Finish a job")
-    see("Morning reading,", 30)
-    shot("job")
-
-    for name, inside in (("Files", "~"), ("Memory", "About you"), ("Notes", "Made up by the stand-in"),
-                         ("Skills", "systematic-debugging"), ("Jobs", "Made up by the stand-in")):
+    for name, inside in (("Files", "~"), ("Memory", "About you"), ("Notes", "No notes yet"),
+                         ("Skills", "systematic-debugging"), ("Jobs", "No jobs yet")):
         place(name)
         see(inside)
         shot(name.lower())
         back()
         gone("Back")
 
+    # What was said is kept, and can be found again after the app is killed.
+    adb("shell", "am", "force-stop", PKG)
+    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+    see("What can I do?", 60)
     tap("Menu")
-    scroll_to("Fix the notes backup")
-    time.sleep(.4)
     shot("drawer")
     tap("Search everything said")
-    adb("shell", "input", "text", "quantizing")
-    see("Reading list from arXiv")
-    time.sleep(1)
-    gone("Fix the notes backup")
+    type_("phone")
+    time.sleep(1.5)
     shot("search")
-    tap("Reading list from arXiv")
-    see("Want the abstracts?")
-    back()
-    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-    see("Want the abstracts?")
-    hold("Want the abstracts?")
+    tap("What can you do on this phone?")
+    see("It works here.")
+    hold("It works here.")
     see("Select text")
     shot("hold-menu")
     back()
     gone("Select text")
 
-    tap("Message Chelus")
-    adb("shell", "input", "text", "hello%sthere")
-    see("Send")
-    time.sleep(1)
-    shot("typing")
-    tap("Send")
-    see("only a stand-in for Chelus", 30)
-    back()
-
-    tap("Menu")
-    scroll_to("Fix the notes backup")
-    tap("Fix the notes backup")
-    see("unchanged since Friday")
-    shot("history")
+    # Android ends Chelus while nothing is going on: it comes back by itself, with the conversation.
+    adb("shell", "su", "0", "pkill", "libchelus")
+    time.sleep(3)
+    see("Awake", 30)
+    see("It works here.")
+    gone("Try again")
+    message("still there")
+    see("It works here.", 40)
+    shot("back-again")
 
 
 def terminal():
@@ -320,6 +430,7 @@ def terminal():
     ask_shell("about", "uname -sm; bash --version | head -1; echo $PATH $HOME; dpkg -l | tail -n +6 | wc -l; "
                        "du -sm $PREFIX; ls -ld /data/data/com.chelus/files/usr/bin/apt")
     ask_shell("scripts", "printf '#!/bin/sh\\necho script ok\\n' > t.sh; chmod +x t.sh; ./t.sh; rm t.sh; type am; dpkg --audit")
+    ask_shell("chelus", "command -v chelus && chelus --version")
     enter("clear")
     enter("uname -sm")
     enter("cd $PREFIX/etc; ls | head -5")
@@ -330,33 +441,33 @@ def terminal():
     back()
     see("Message Chelus")
     new_chat()
-    tap("What's eating my storage?")
-    see("Run a shell command on the phone", 40)
+    message("please run it")
+    see("Run a shell command", 40)
     time.sleep(.6)
     tap("Allow once")
-    see("Downloads is down to 2.5 GB", 30)
+    see("from-the-shell", 30)
     tap("Terminal")
     time.sleep(1.5)
-    shot("terminal-shared")
     tap("Control")
     type_("c")
     enter("cd")
     see("bash  ~")
     memory("with the terminal")
     enter("clear")
+    ask_shell("shared", "grep ran proof")  # Written by the command allowed in chat.
+    shot("terminal-shared")
     ask_shell("install", "pkg install -y jq; echo '{\"a\": 41}' | jq '.a + 1'; "
                          "! grep -rl com.termux $PREFIX/bin/jq $PREFIX/lib/libjq.so", 240)
     shot("terminal-install")
     enter("clear")
+    type_("echo marker-screen")
     tap("ask about this")
     see("Terminal,")
     time.sleep(1)
     shot("ask-about-this")
-    tap("Message Chelus")
-    adb("shell", "input", "text", "why")
-    tap("Send")
-    see("from your terminal", 30)
-    back()
+    message("why")
+    see("I see your terminal.", 40)
+    hide_keyboard()
     shot("asked-about-this")
     tap("Open Chelus")
     see("Memory in use")
@@ -374,8 +485,8 @@ def terminal():
     shot("terminal-light")
     back()
     new_chat()
-    tap("What's eating my storage?")
-    see("Run a shell command on the phone", 40)
+    message("please run it")
+    see("Run a shell command", 40)
     time.sleep(.6)
     shot("ask-light")
     tap("Menu")
@@ -384,13 +495,13 @@ def terminal():
     shot("drawer-light")
     back()
     tap("Allow once")
-    see("Downloads is down to 2.5 GB", 30)
+    see("from-the-shell", 30)
     shot("allowed-light")
 
     # Turning the phone must not lose the conversation or what was typed.
     tap("Message Chelus")
-    adb("shell", "input", "text", "keep%sme")
-    back()
+    type_("keep me")
+    hide_keyboard()
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", "1")
     time.sleep(2)
@@ -403,10 +514,14 @@ def terminal():
     # Large text, the way someone with poor sight sets it.
     adb("shell", "settings", "put", "system", "font_scale", "1.6")
     time.sleep(2.5)
-    see("Downloads is down to 2.5 GB")
     new_chat()
-    tap("What's eating my storage?")
-    see("Run a shell command on the phone", 40)
+    tap("Message Chelus")
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    for _ in range(8):
+        adb("shell", "input", "keyevent", "KEYCODE_DEL")
+    type_("please run it")
+    tap("Send")
+    see("Run a shell command", 40)
     time.sleep(.6)
     shot("large-text")
     see("Allow once")
@@ -414,158 +529,21 @@ def terminal():
     time.sleep(1)
 
 
-def say(words, answer, wait=30):
-    tap("Message Chelus")
-    type_(words)
-    tap("Send")
-    see(answer, wait)
-    back()  # The keyboard.
-
-
-def wait_for(what, true, wait=30):
-    end = time.time() + wait
-    while time.time() < end:
-        if true():
-            return
-        time.sleep(1)
-    shot("failed")
-    raise SystemExit(f"never happened: {what}")
-
-
-def running():
-    return as_root("pgrep -f '[l]ibchelus.so app'", check=False).split()
-
-
-def kept():
-    return "Keeper" in adb("shell", "dumpsys", "activity", "services", PKG)
-
-
-def real():
-    # First start: the tools unpack, then Chelus asks for a model.
-    see("Pick a model", 180)
-    see("Needs a model")
-    shot("first-start")
-    tap("Choose who runs it")
-    see("ChatGPT")
-    shot("services")
-    tap("OpenRouter")
-    see("openrouter.ai and nowhere else")
-    shot("openrouter")
-    back()
-    scroll_to("Something else")
-    tap("Something else")
-    fill(0, f"http://10.0.2.2:{model.PORT}/v1")
-    fill(1, "sk-wrong")
-    tap("Check the key")
-    see("turned the key down")
-    shot("wrong-key")
-    fill(1, model.KEY)
-    tap("Check the key")
-    see("The key works.")
-    shot("models")
-    tap("pretend/large")
-    see("What do you need?")
-    see("Awake")
-    time.sleep(3)  # The little message at the bottom goes away.
-    shot("ready")
-    memory("with Chelus set up")
-    print("Chelus itself:", as_root("grep -E 'VmRSS|RssAnon' /proc/$(pgrep -f '[l]ibchelus.so app')/status").split())
-
-    # A turn, a question, and the command in the terminal.
-    say("hi there", "is the answer.")
-    say("please run it", "Run a shell command on the phone")
-    see("echo hello from chelus")
-    time.sleep(.6)
-    shot("real-ask")
-    tap("Allow once")
-    see("It ran, and")
-    see("Ran one command you allowed")
-    shot("real-allowed")
-    if private("home/proof.txt").strip() != "hello from chelus":
-        raise SystemExit("the command left nothing behind")
-    tap("Terminal")
-    see("bash  ~", 60)
-    time.sleep(1.5)
-    shot("real-terminal")
-    ask_shell("where", "pwd; cat proof.txt")
-    back()
-
-    # What it keeps, and the page behind the avatar.
-    for name, inside in (("Files", "proof.txt"), ("Memory", "About you"), ("Notes", "No notes yet"),
-                         ("Skills", "arxiv"), ("Jobs", "No jobs yet")):
-        place(name)
-        see(inside)
-        shot("real-" + name.lower())
-        back()
-    tap("Open Chelus")
-    see("pretend/large")
-    time.sleep(1.5)
-    shot("real-inside")
-    tap("Model")
-    see("Use another service")
-    tap("pretend/large")
-    tap("pretend/small")
-    tap("Open Chelus")
-    see("pretend/small")
-    back()
-
-    # Killed behind the app's back, it comes back by itself with the conversation.
-    before = running()
-    time.sleep(21)
-    as_root(f"kill -9 {' '.join(before)}")
-    wait_for("Chelus starting again", lambda: running() and running() != before)
-    see("It ran, and")
-    see("Awake")
-    say("still there", "is the answer.")
-
-    # Leaving the app doesn't cut an answer short.
-    tap("Message Chelus")
-    type_("a long one")
-    tap("Send")
-    see("Line 2", 20)
-    adb("shell", "input", "keyevent", "HOME")
-    wait_for("the notice that it is working", kept, 15)
-    wait_for("the notice going away again", lambda: not kept(), 60)
-    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-    time.sleep(1.5)
-    see("That was all of it.")
-    shot("real-long")
-
-    # Trouble with the account leads to the model page.
-    say("empty the account", "out of credit")
-    see("Change the model or key")
-    shot("no-credit")
-
-    # Android ends the app; the next start has everything, and nothing is asked again.
-    adb("shell", "am", "force-stop", PKG)
-    wait_for("Chelus ending with the app", lambda: not running(), 15)
-    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-    see("Awake", 30)
-    tap("Menu")
-    scroll_to("hi there")
-    shot("real-drawer")
-    tap("hi there")
-    see("Message Chelus")
-    memory("with the real Chelus")
-
+server = ThreadingHTTPServer(("127.0.0.1", MODEL), Model)
+server.daemon_threads = True
+threading.Thread(target=server.serve_forever, daemon=True).start()
 
 adb("install", "-r", apk, timeout=300)
+adb("shell", "pm", "clear", PKG)
+# Android 13 and later would otherwise stop the walk to ask, the first time Chelus starts working.
+adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS", check=False)
+adb("reverse", f"tcp:{MODEL}", f"tcp:{MODEL}")
 adb("logcat", "-c")
-if part == "real":
-    import model
-    threading.Thread(target=model.serve, daemon=True).start()
-else:
-    pretend()
 start = adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
 print("cold start", re.search(r"TotalTime: (\d+)", start).group(1), "ms")
 
 try:
-    if part == "real":
-        real()
-    else:
-        see("This isn't Chelus yet")
-        shot("empty")
-        memory("at rest")
+    connect()
     if part in ("chat", "all"):
         chat()
     if part in ("terminal", "all"):

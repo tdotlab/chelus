@@ -137,11 +137,11 @@ pub fn run_until(
     }
 
     let mut prompt = if do_skills && do_memory {
-        "Background review pass (do not reply to the user). Review the conversation above for reusable task procedures (skills) and durable owner/phone facts (memory/notes). Put procedures in skills, facts in memory/notes — never both. Save only genuinely reusable, non-secret lessons. If nothing is worth saving, reply 'nothing to save'.".to_string()
+        "Background review pass (do not reply to the user). Review the conversation above for reusable task procedures (skills) and durable facts about the owner and the device (memory/notes). Put procedures in skills, facts in memory/notes — never both. Save only genuinely reusable, non-secret lessons. If nothing is worth saving, reply 'nothing to save'.".to_string()
     } else if do_skills {
         "Background skill review pass (do not reply to the user). Review the conversation above for reusable procedures worth saving or patching in skills. You must skill_view an existing skill before patching it. If nothing is worth saving, reply 'nothing to save'.".to_string()
     } else {
-        "Background memory review pass (do not reply to the user). Review the conversation above for durable facts about the owner or phone worth saving to memory or notes. Never save secrets. If nothing is worth saving, reply 'nothing to save'.".to_string()
+        "Background memory review pass (do not reply to the user). Review the conversation above for durable facts about the owner or the device worth saving to memory or notes. Never save secrets. If nothing is worth saving, reply 'nothing to save'.".to_string()
     };
     if do_memory {
         let cur_mem = memory::owner_view(s);

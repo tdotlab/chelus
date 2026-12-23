@@ -326,3 +326,22 @@ fn schedule_rejects_overflow_and_malformed_cron_and_roundtrips() {
     let nxt = schedule::next_run(&iv, now).unwrap();
     assert!((nxt - (now + 1800.0)).abs() < 2.0);
 }
+
+/// Chelus runs on e-readers and boards too, so nothing it always says may assume a phone.
+#[test]
+fn nothing_the_model_always_reads_assumes_a_phone() {
+    let tmp = TempDir::new().unwrap();
+    let mut s = temp_settings(&tmp);
+    let full = chelus::agent::system_prompt(&s, false, Some("notes: Use when"), Some("a fact"), true, Some("3 notes"));
+    let guest = chelus::agent::system_prompt(&s, true, None, None, false, None);
+    s.profile = "local".to_string();
+    let local = chelus::agent::system_prompt(&s, false, None, None, false, None);
+    let mut texts = vec![full, guest, local];
+    for t in chelus::tools::all_tool_specs() {
+        texts.push(format!("{} {}", t.description, (t.schema)()));
+    }
+    for t in texts {
+        let low = t.to_lowercase();
+        assert!(!low.contains("phone") && !low.contains("termux"), "{t}");
+    }
+}

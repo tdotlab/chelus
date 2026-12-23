@@ -75,7 +75,7 @@ impl AppError {
 
 fn sentence(kind: &str, host: &str) -> String {
     match kind {
-        "offline" => format!("Couldn't reach {host}. The phone may have no connection."),
+        "offline" => format!("Couldn't reach {host}. This device may have no connection."),
         "timeout" => format!("{host} took too long to answer."),
         "signed_out" => "Chelus isn't signed in to a model.".to_string(),
         "key_rejected" => format!("{host} turned the key down."),
@@ -83,7 +83,7 @@ fn sentence(kind: &str, host: &str) -> String {
         "rate_limited" => format!("{host} is asking Chelus to slow down."),
         "provider_down" => format!("{host} is having problems of its own."),
         "provider_refused" => format!("{host} refused the request."),
-        "phone_full" => "The phone is out of space.".to_string(),
+        "phone_full" => "This device is out of space.".to_string(),
         "base_damaged" => "The Linux tools are missing or damaged.".to_string(),
         "busy" => "That conversation is already working.".to_string(),
         "stopped" => "You stopped this.".to_string(),

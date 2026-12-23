@@ -6,118 +6,136 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
 /**
- * The real Chelus: the program that comes with the app, run as a child with its stdin and stdout as
- * the pipe. It ends by itself when that pipe closes, so it never outlives the app. Can be started
- * again after it ended.
+ * The real Chelus: {@code chelus app} run as a child process, one JSON object per line on its stdin
+ * and stdout. There is no port and no socket, so no other app can reach it. Its stderr is a log for
+ * people. What goes over the pipe is never logged here: it can hold an API key.
  */
 public final class ProcessLink implements Link {
 
-    /** Made anew for every start, since the folders and the environment can change in between. */
-    public interface Setup {
-        ProcessBuilder make() throws IOException;
+    /** Says what to run, at the moment it starts: the path and environment may have changed since. */
+    public interface Program {
+        ProcessBuilder build() throws IOException;
     }
 
-    /** What Chelus writes for people to read, one line at a time. */
     public interface Log {
         void line(String text);
     }
 
-    /** Tells the writer to close the pipe. Not something anyone could send. */
-    private static final String END = new String("end");
+    /** Ends the writer. Never a real line, as those are JSON objects. */
+    private static final String STOP = "";
 
-    private final class Run {
+    private static final class Run {
+        final Process process;
         final Ear ear;
-        final BlockingQueue<String> out = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>();
+        /** The app asked for the end, so nobody needs telling. */
+        volatile boolean stopped;
+        volatile String lastSaid = "";
 
-        Run(Ear ear) { this.ear = ear; }
-
-        void go() {
-            Process p;
-            try {
-                p = setup.make().start();
-            } catch (IOException | RuntimeException e) {
-                over("Chelus couldn't start: " + e.getMessage());
-                return;
-            }
-            thread("chelus-write", () -> send(p.getOutputStream()));
-            thread("chelus-log", () -> read(p.getErrorStream(), log::line));
-            read(p.getInputStream(), line -> { if (this == run) ear.line(line); });
-            out.add(END);
-            int code = -1;
-            try {
-                code = p.waitFor();
-            } catch (InterruptedException ignored) {
-                // Nobody interrupts this thread. The code is only for the message.
-            }
-            over("Chelus stopped" + (code == 0 ? "." : " (" + code + ")."));
-        }
-
-        private void send(OutputStream to) {
-            try (OutputStream o = to) {
-                for (String s; (s = out.take()) != END; ) {
-                    o.write((s + "\n").getBytes(StandardCharsets.UTF_8));
-                    o.flush();
-                }
-            } catch (IOException | InterruptedException e) {
-                // The other end is gone. The reader sees that too, and says so.
-            }
-        }
-
-        private void over(String why) {
-            if (this != run) return;
-            run = null;
-            ear.closed(why);
+        Run(Process process, Ear ear) {
+            this.process = process;
+            this.ear = ear;
         }
     }
 
-    private final Setup setup;
+    private final Program program;
     private final Log log;
-    private volatile Run run;
+    private Run run;
 
-    public ProcessLink(Setup setup, Log log) {
-        this.setup = setup;
+    public ProcessLink(Program program, Log log) {
+        this.program = program;
         this.log = log;
     }
 
     @Override
-    public void start(Ear ear) {
+    public synchronized void start(Ear ear) {
         stop();
-        Run r = run = new Run(ear);
-        thread("chelus-read", r::go);
-    }
-
-    @Override
-    public void write(String json) {
-        Run r = run;
-        if (r != null) r.out.add(json);
-    }
-
-    /** Lets it finish what it is saving. It takes up to a few seconds and isn't heard from again. */
-    @Override
-    public void stop() {
-        Run r = run;
-        run = null;
-        if (r != null) r.out.add(END);
-    }
-
-    @Override
-    public boolean pretends() { return false; }
-
-    private static void read(InputStream from, Log to) {
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(from, StandardCharsets.UTF_8))) {
-            for (String s; (s = r.readLine()) != null; ) to.line(s);
-        } catch (IOException e) {
-            // Android ends a pipe with an error when the process is killed. Same as the end.
+        Process p;
+        try {
+            p = program.build().start();
+        } catch (IOException | RuntimeException e) {
+            log.line("can't start: " + e);
+            ear.closed("Chelus couldn't start: " + e.getMessage());
+            return;
         }
+        Run r = new Run(p, ear);
+        run = r;
+        Thread errors = thread("chelus-log", () -> errors(r));
+        thread("chelus-out", () -> read(r, errors));
+        thread("chelus-in", () -> feed(r));
     }
 
-    private static void thread(String name, Runnable what) {
+    @Override
+    public synchronized void write(String json) {
+        if (run != null) run.lines.add(json);
+    }
+
+    /** Closing stdin is how Chelus is told to save what it's doing and leave. */
+    @Override
+    public synchronized void stop() {
+        if (run == null) return;
+        run.stopped = true;
+        run.lines.add(STOP);
+        run = null;
+    }
+
+    private static Thread thread(String name, Runnable what) {
         Thread t = new Thread(what, name);
         t.setDaemon(true);
         t.start();
+        return t;
+    }
+
+    private void feed(Run r) {
+        try (OutputStream out = r.process.getOutputStream()) {
+            for (String line; !(line = r.lines.take()).equals(STOP); ) {
+                out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+        } catch (IOException e) {
+            // The other end is gone. The reader notices and says so.
+            r.process.destroy();
+        } catch (InterruptedException e) {
+            r.process.destroy();
+        }
+    }
+
+    private void read(Run r, Thread errors) {
+        // Chelus waits if nobody reads, so this never stops while there is something to read.
+        try (BufferedReader in = reader(r.process.getInputStream())) {
+            for (String line; (line = in.readLine()) != null; ) if (!r.stopped) r.ear.line(line);
+        } catch (IOException e) {
+            log.line("reading: " + e);
+        }
+        String why = "Chelus stopped.";
+        try {
+            int code = r.process.waitFor();
+            errors.join(500);
+            log.line("chelus app ended with " + code);
+            if (code != 0) why = "Chelus stopped (" + code + ")" + (r.lastSaid.isEmpty() ? "." : ": " + r.lastSaid);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        r.lines.add(STOP);
+        if (!r.stopped) r.ear.closed(why);
+    }
+
+    private void errors(Run r) {
+        try (BufferedReader in = reader(r.process.getErrorStream())) {
+            for (String line; (line = in.readLine()) != null; ) {
+                if (line.trim().isEmpty()) continue;
+                r.lastSaid = line.length() > 200 ? line.substring(0, 200) : line;
+                log.line(line);
+            }
+        } catch (IOException e) {
+            // Nothing lost but the log.
+        }
+    }
+
+    private static BufferedReader reader(InputStream in) {
+        return new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
     }
 }

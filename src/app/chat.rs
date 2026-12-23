@@ -23,7 +23,7 @@ use crate::learn;
 use crate::provider::{ErrorKind, ProviderError};
 use crate::review;
 use crate::store::{now_secs, Store};
-use crate::stream::pause;
+use crate::stream::pause_or_wake;
 
 const IMAGE_MAX: u64 = 10 * 1024 * 1024;
 const NEEDED_TO_CHAT: u64 = 8 * 1024 * 1024;
@@ -484,7 +484,7 @@ fn run_turn(app: &Arc<App>, session: i64, number: i64, cancel: &Arc<AtomicBool>,
             narrator.borrow().notice(kind, text);
         }
     };
-    let mut recover = |secs: f64, _: usize, _: usize, _: &str| pause(cancel, secs);
+    let mut recover = |secs: f64, _: usize, _: usize, _: &str| pause_or_wake(cancel, secs);
     let mut observer = |ev: AgentEvent<'_>| narrator.borrow_mut().on(ev);
     let mut agent = Agent::new(&s, &key, &store, &client, session, &mut approve, &mut on_event);
     agent.cancel_flag = Some(Arc::clone(cancel));
@@ -772,7 +772,7 @@ fn send(app: &Arc<App>, store: &Store, p: &Value) -> Result<Act, AppError> {
     load_api_key(&s).map_err(|e| AppError::from_text(&e.0, "signed_out"))?;
     if let Some((free, _)) = base::space(&s.data_dir) {
         if free < NEEDED_TO_CHAT {
-            return Err(AppError::new("phone_full", "The phone is out of space, so nothing could be saved.")
+            return Err(AppError::new("phone_full", "This device is out of space, so nothing could be saved.")
                 .with("needed", json!(NEEDED_TO_CHAT))
                 .with("free", json!(free)));
         }

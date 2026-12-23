@@ -61,7 +61,14 @@ public final class Conversation {
                 change |= s.asked && !s.tool.isEmpty() && !s.tool.equals("run_shell");
             }
             if (now != null) return "Working: " + now.title.replace('\n', ' ');
-            int n = steps.size() - denied;
+            int asking = 0, skipped = 0;
+            for (Step s : steps) {
+                if (s.status.equals("waiting")) asking++;
+                if (s.status.equals("not_run")) skipped++;
+            }
+            if (asking > 0) return "Waiting for your OK";
+            if (skipped == steps.size()) return skipped == 1 ? "One step didn't run" : skipped + " steps didn't run";
+            int n = steps.size() - denied - skipped;
             String thing = change ? "change" : "command";
             if (n == 0) return "You denied " + (denied == 1 ? "one " + thing : denied + " " + thing + "s");
             String line = allowed
@@ -78,7 +85,7 @@ public final class Conversation {
         public String title = "";
         public String summary = "";
         public String tool = "";
-        /** running, waiting (for an OK), done, failed, stopped, denied or not_run. */
+        /** running, done, failed, stopped or denied; from history also waiting or not_run. */
         public String status = "running";
         /** It needed an OK. */
         public boolean asked;
@@ -176,17 +183,15 @@ public final class Conversation {
                     break;
                 }
                 case "chelus": add(Kind.CHELUS, "").text = r.optString("text"); break;
+                case "notice": note(r.optString("text")); break;
                 case "step": {
-                    // This one waits for an OK, and the question itself is on screen.
-                    if (r.optString("status").equals("waiting")) break;
                     Step s = step(r.optString("step"), r.has("approval"));
                     s.title = r.optString("title");
                     s.tool = r.optString("tool");
                     s.summary = text(r, "summary");
-                    s.status = r.optString("status", "done");
+                    s.status = r.has("status") ? r.optString("status") : r.optBoolean("ok", true) ? "done" : "failed";
                     break;
                 }
-                case "notice": add(Kind.NOTE, "").text = r.optString("text"); break;
                 default: // A newer Chelus may know more kinds. Skip what this app does not.
             }
         }
@@ -203,7 +208,15 @@ public final class Conversation {
         return it;
     }
 
-    public void problem(Problem p) { add(Kind.PROBLEM, "").problem = p; }
+    public void problem(Problem p) {
+        // Everything that was waiting reports the same loss; once is enough.
+        Item last = items.isEmpty() ? null : items.get(items.size() - 1);
+        if (p.type.equals("gone") && last != null && last.problem != null && last.problem.type.equals("gone")) return;
+        add(Kind.PROBLEM, "").problem = p;
+    }
+
+    /** A small grey line. */
+    void note(String words) { if (!words.isEmpty()) add(Kind.NOTE, "").text = words; }
 
     /** The turn that chat.send returned. Events about it may have come first. */
     void started(String id) { if (!ended.contains(id)) turn = id; }
@@ -287,8 +300,6 @@ public final class Conversation {
         }
     }
 
-    void note(String text) { if (!text.isEmpty()) add(Kind.NOTE, "").text = text; }
-
     /** Puts a job's result in the conversation, under the job's name. */
     void job(String label, String text) {
         Item it = add(Kind.CHELUS, "");
@@ -301,6 +312,16 @@ public final class Conversation {
         ask = null;
         if (turn != null) end(turn);
         problem(p);
+    }
+
+    /** The same, when there is nothing to tell anyone. */
+    void quiet() {
+        ask = null;
+        if (turn != null) end(turn);
+        for (int i = items.size() - 1; i >= 0; i--) {
+            Problem p = items.get(i).problem;
+            if (items.get(i).waiting || p != null && p.type.equals("gone")) items.remove(i);
+        }
     }
 
     private void end(String which) {

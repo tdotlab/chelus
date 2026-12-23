@@ -28,7 +28,8 @@ final class Transcript extends ListView {
     interface Acts {
         void retry();
 
-        void model();
+        /** The trouble is with the model or the account. */
+        void setup();
 
         void held(Conversation.Item item);
     }
@@ -226,8 +227,7 @@ final class Transcript extends ListView {
                 one.setOrientation(VERTICAL);
                 one.setPadding(0, look.px(4), 0, look.px(4));
                 one.addView(look.mono(s.title, 12, look.ink));
-                String under = s.running() ? "Running" : s.status.equals("stopped") ? "Stopped"
-                        : s.status.equals("not_run") ? "Didn't run" : s.summary;
+                String under = s.running() ? "Running" : s.status.equals("stopped") ? "Stopped" : s.summary;
                 if (!under.isEmpty()) one.addView(look.prose(under, 12, s.status.equals("failed") ? look.bad : look.mute));
                 steps.addView(one);
             }
@@ -243,30 +243,29 @@ final class Transcript extends ListView {
 
     private final class Trouble extends Row {
         private final TextView text = look.prose("", 15, look.bad);
-        private final TextView again = look.plainButton("Try again"), other = look.plainButton("Change the model or key");
-        private final LinearLayout two = new LinearLayout(getContext());
+        private final TextView again = look.plainButton("Try again");
+        private final TextView setup = look.plainButton("Model settings");
 
         Trouble() {
             addView(text);
             LayoutParams l = new LayoutParams(WRAP, look.px(44));
-            l.setMarginEnd(look.px(8));
-            two.addView(again, l);
-            two.addView(other, new LayoutParams(WRAP, look.px(44)));
-            LayoutParams t = new LayoutParams(FULL, WRAP);
-            t.topMargin = look.px(4);
-            addView(two, t);
+            l.topMargin = look.px(4);
+            addView(again, l);
             again.setOnClickListener(v -> acts.retry());
-            other.setOnClickListener(v -> acts.model());
+            LayoutParams m = new LayoutParams(WRAP, look.px(44));
+            m.topMargin = look.px(4);
+            addView(setup, m);
+            setup.setOnClickListener(v -> acts.setup());
         }
 
         @Override
         void bind(Conversation.Item it) {
             text.setText(it.problem.message);
             text.setTextColor(it.waiting ? look.mute : look.bad);
-            two.setVisibility(last ? VISIBLE : GONE);
-            String t = it.problem.type;
-            boolean account = t.equals("signed_out") || t.equals("key_rejected") || t.equals("no_credit") || t.equals("provider_refused");
-            other.setVisibility(account && !chelus.standIn ? VISIBLE : GONE);
+            again.setVisibility(last ? VISIBLE : GONE);
+            String type = it.problem.type;
+            setup.setVisibility(last && (type.equals("signed_out") || type.equals("key_rejected")
+                    || type.equals("no_credit") || type.equals("provider_refused")) ? VISIBLE : GONE);
             count();
         }
 

@@ -1,4 +1,6 @@
 use std::io::{self, Read};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -6,7 +8,9 @@ use rand::Rng;
 use serde_json::{json, Value};
 
 use crate::config::Settings;
+use crate::store::now_secs;
 use crate::stream::{self, Delta, Live};
+use crate::wires::{self, Refused};
 
 pub const RETRY_AFTER_CAP_S: f64 = 600.0;
 pub const BACKOFF_BASE_S: f64 = 2.0;
@@ -187,20 +191,63 @@ pub fn build_payload(
     payload
 }
 
-/// Persistent HTTP/1.1 keep-alive TLS client (eliminates per-step TLS handshake overhead on 32-bit phone).
+/// A connection that sat idle longer than this is not used again. Mobile networks and home routers
+/// forget quiet connections, and a device that slept comes back with ones that are dead at the other
+/// end. A new handshake costs less than finding that out.
+const IDLE_MAX_S: f64 = 45.0;
+
+/// HTTP/1.1 keep-alive client. Steps of one turn share a TLS connection, which small processors feel.
 pub struct ProviderClient {
+    timeout: Duration,
+    line: Mutex<Line>,
+    /// Settings a model turned down, so that they aren't sent to it again.
+    refused: Refused,
+}
+
+struct Line {
     agent: ureq::Agent,
+    /// Wall-clock time of the last use, because a monotonic clock stops while the device sleeps.
+    /// None until something has gone over it.
+    last: Option<f64>,
+    /// `stream::wakes()` when the agent was made.
+    wakes: usize,
+}
+
+fn new_agent(t: Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(t.min(Duration::from_secs(30)))
+        .timeout_read(t)
+        .timeout_write(t)
+        .build()
 }
 
 impl ProviderClient {
     pub fn new(timeout_s: f64) -> Self {
-        let t = Duration::from_secs_f64(timeout_s.clamp(1.0, 1800.0));
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(t.min(Duration::from_secs(30)))
-            .timeout_read(t)
-            .timeout_write(t)
-            .build();
-        Self { agent }
+        let timeout = Duration::from_secs_f64(timeout_s.clamp(1.0, 1800.0));
+        let line = Line { agent: new_agent(timeout), last: None, wakes: stream::wakes() };
+        Self { timeout, line: Mutex::new(line), refused: Refused::default() }
+    }
+
+    /// The agent to send the next request with, and whether it may hold an old connection.
+    fn agent(&self) -> (ureq::Agent, bool) {
+        let mut l = self.line.lock().unwrap_or_else(PoisonError::into_inner);
+        let (now, wakes) = (now_secs(), stream::wakes());
+        // An age below zero means the clock was set back, so nothing is known about it.
+        let stale = l.last.is_some_and(|t| !(0.0..=IDLE_MAX_S).contains(&(now - t)));
+        if stale || l.wakes != wakes {
+            *l = Line { agent: new_agent(self.timeout), last: None, wakes };
+        }
+        (l.agent.clone(), l.last.is_some())
+    }
+
+    fn used(&self) {
+        self.line.lock().unwrap_or_else(PoisonError::into_inner).last = Some(now_secs());
+    }
+
+    /// Drops every open connection.
+    fn renew(&self) {
+        let fresh = Line { agent: new_agent(self.timeout), last: None, wakes: stream::wakes() };
+        *self.line.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
     }
 
     pub fn chat(
@@ -228,15 +275,32 @@ impl ProviderClient {
         on_retry: &mut dyn FnMut(usize, usize, f64, &str),
         mut live: Option<&mut Live<'_>>,
     ) -> Result<Value, ProviderError> {
+        // The services Chelus knows by name are always read as they write: long thinking would
+        // run into the time limit of a request that is answered in one piece.
+        if live.is_none() && wires::of(s).is_some() {
+            let never = AtomicBool::new(false);
+            let mut quiet = Live { cancel: &never, on_delta: &mut |_| {}, on_wait: &mut |_, _, _, _| {} };
+            return self.chat_with(s, api_key, messages, tools, max_tokens, on_retry, Some(&mut quiet));
+        }
         let max_retries = s.api_max_retries.max(0) as usize;
         let mut attempt = 0usize;
+        let mut quiet = true;
         loop {
+            stream::trying();
+            let (agent, old) = self.agent();
             let res = match live.as_deref_mut() {
-                Some(l) => self.chat_live(s, api_key, messages, tools, max_tokens, l),
-                None => self.chat_once(s, api_key, messages, tools, max_tokens),
+                Some(l) => self.chat_live(&agent, s, api_key, messages, tools, max_tokens, l),
+                None => self.chat_once(&agent, s, api_key, messages, tools, max_tokens),
             };
+            self.used();
             match res {
                 Ok(msg) => return Ok(msg),
+                // The other end had hung up on a connection kept from before. That says nothing
+                // about the network, so it is not a failed try: go again at once on a new one.
+                Err(e) if old && quiet && e.retryable && e.kind == ErrorKind::Offline => {
+                    quiet = false;
+                    self.renew();
+                }
                 Err(e) => {
                     if !e.retryable || attempt >= max_retries {
                         if attempt > 0 {
@@ -251,6 +315,11 @@ impl ProviderClient {
                         return Err(e);
                     }
                     attempt += 1;
+                    quiet = false;
+                    let gone = matches!(e.kind, ErrorKind::Offline | ErrorKind::Timeout);
+                    if gone {
+                        self.renew();
+                    }
                     let wait = match e.retry_after {
                         Some(ra) => ra.min(RETRY_AFTER_CAP_S),
                         None => jittered_backoff(attempt, BACKOFF_BASE_S, BACKOFF_MAX_S, 0.5),
@@ -259,7 +328,8 @@ impl ProviderClient {
                     match live.as_deref_mut() {
                         Some(l) => {
                             (l.on_wait)(attempt, max_retries, wait, &e);
-                            if !stream::pause(l.cancel, wait) {
+                            let on = if gone { stream::pause_or_wake(l.cancel, wait) } else { stream::pause(l.cancel, wait) };
+                            if !on {
                                 return Err(stream::stopped());
                             }
                         }
@@ -270,8 +340,10 @@ impl ProviderClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn chat_live(
         &self,
+        agent: &ureq::Agent,
         s: &Settings,
         api_key: &str,
         messages: &[Value],
@@ -280,7 +352,7 @@ impl ProviderClient {
         live: &mut Live<'_>,
     ) -> Result<Value, ProviderError> {
         let mut started = false;
-        let agent = self.agent.clone();
+        let agent = agent.clone();
         let res = {
             let on_delta = &mut *live.on_delta;
             let mut watch = |d: Delta<'_>| {
@@ -288,10 +360,13 @@ impl ProviderClient {
                 on_delta(d);
             };
             let mut inner = Live { cancel: live.cancel, on_delta: &mut watch, on_wait: &mut *live.on_wait };
-            if s.is_codex() {
+            if let Some(p) = wires::of(s) {
+                let refused = Arc::clone(&self.refused);
+                wires::ask(agent, refused, p, s, api_key, messages, tools, max_tokens, &mut inner)
+            } else if s.is_codex() {
                 let body = encode(&build_codex_payload(s, messages, tools))?;
                 let s = s.clone();
-                stream::codex(move || codex_open(&agent, &s, &body, true), &mut inner)
+                stream::codex(move || codex_open(&agent, &s, &body, true), &mut inner, parse_codex_sse)
             } else {
                 let mut payload = build_payload(s, messages, tools, max_tokens);
                 payload["stream"] = Value::Bool(true);
@@ -308,6 +383,7 @@ impl ProviderClient {
 
     fn chat_once(
         &self,
+        agent: &ureq::Agent,
         s: &Settings,
         api_key: &str,
         messages: &[Value],
@@ -315,14 +391,13 @@ impl ProviderClient {
         max_tokens: Option<i64>,
     ) -> Result<Value, ProviderError> {
         if s.is_codex() {
-            return self.chat_once_codex(s, messages, tools);
+            return self.chat_once_codex(agent, s, messages, tools);
         }
         let url = format!("{}/chat/completions", s.base_url.trim_end_matches('/'));
         let body = encode(&build_payload(s, messages, tools, max_tokens))?;
 
         let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
-        let mut req = self
-            .agent
+        let mut req = agent
             .post(&url)
             .set("Content-Type", "application/json")
             .set("Accept", "application/json")
@@ -344,7 +419,7 @@ impl ProviderClient {
     }
 }
 
-fn encode(payload: &Value) -> Result<String, ProviderError> {
+pub(crate) fn encode(payload: &Value) -> Result<String, ProviderError> {
     serde_json::to_string(payload)
         .map_err(|e| ProviderError::permanent(format!("failed to encode request: {e}")))
 }
@@ -354,7 +429,7 @@ pub(crate) fn transport_error(base_url: &str, t: &ureq::Transport) -> ProviderEr
     let low = msg.to_ascii_lowercase();
     if low.contains("certificate") || (low.contains("tls") && low.contains("verify")) {
         return ProviderError::permanent(format!(
-            "TLS certificate check failed for {base_url}: {msg}. Check the phone's date and time."
+            "TLS certificate check failed for {base_url}: {msg}. Check this device's date and time."
         ))
         .of(ErrorKind::Offline);
     }
@@ -446,62 +521,125 @@ fn read_until(
     }
 }
 
-pub(crate) fn http_error(code: u16, resp: ureq::Response) -> ProviderError {
-    let header_ra = parse_retry_after(resp.header("Retry-After"));
-    let mut buf = Vec::new();
-    let _ = resp.into_reader().take(2048).read_to_end(&mut buf);
-    let mut detail = String::new();
-    let mut quota = false;
-    let mut retry_after = header_ra;
-    if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&buf) {
-        if let Some(Value::Object(err)) = map.get("error") {
-            if let Some(m) = err.get("message").and_then(Value::as_str) {
-                detail = m.chars().take(300).collect();
-            }
-            quota = err.get("code").and_then(Value::as_str) == Some("insufficient_quota");
-            if retry_after.is_none() {
-                retry_after = err
-                    .get("retry_after")
-                    .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| parse_retry_after(Some(s)))))
-                    .filter(|v| v.is_finite());
-            }
+/// Sorts an error by its HTTP status, the service's own word for it and its text. Services differ
+/// in which of the three they use to say that a key is wrong or the money is gone.
+pub(crate) fn classify_error(
+    code: u16,
+    word: &str,
+    detail: &str,
+    message: String,
+    retry_after: Option<f64>,
+) -> ProviderError {
+    let word = word.to_ascii_lowercase();
+    let text = detail.to_ascii_lowercase();
+    let word_has = |list: &[&str]| list.iter().any(|w| word.contains(w));
+    let text_has = |list: &[&str]| list.iter().any(|w| text.contains(w));
+    let bad_key = code == 401
+        || (matches!(code, 400 | 403)
+            && (word_has(&["api_key_invalid", "invalid_api_key"])
+                || text_has(&["api key not valid", "incorrect api key", "invalid api key", "invalid x-api-key"])));
+    let no_credit = code == 402
+        || word_has(&["insufficient_quota", "billing_error", "exceeded_current_quota", "enforced_spend_limit"])
+        || word.split(' ').any(|w| w == "1113")
+        || (matches!(code, 400 | 403 | 429)
+            && text_has(&[
+                "credit balance",
+                "insufficient balance",
+                "insufficient credit",
+                "spending limit",
+                "used all available credits",
+                "purchase more credits",
+            ]));
+    let kind = if no_credit {
+        ErrorKind::NoCredit
+    } else if bad_key {
+        ErrorKind::KeyRejected
+    } else {
+        match code {
+            408 => ErrorKind::Timeout,
+            429 => ErrorKind::RateLimited,
+            c if c >= 500 => ErrorKind::ProviderDown,
+            // The model wrote a call its service couldn't read; the next try mostly works.
+            400 if word_has(&["tool_use_failed"]) => ErrorKind::ProviderDown,
+            _ => ErrorKind::ProviderRefused,
         }
-        if retry_after.is_none() {
-            retry_after = map
-                .get("retry_after")
-                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| parse_retry_after(Some(s)))))
-                .filter(|v| v.is_finite());
-        }
-    }
-    let hint = match code {
-        401 => ": the API key was rejected (check the key file in ~/.config/chelus)",
-        402 => ": the provider account is out of balance",
-        429 => ": rate limited by the provider",
-        c if c >= 500 => ": provider server error",
-        _ => "",
     };
-    let mut msg = format!("model API returned HTTP {code}{hint}");
-    if !detail.is_empty() {
-        msg.push_str(&format!(" ({detail})"));
-    }
-    let retryable = code == 408 || code == 429 || code >= 500;
-    let transient = code == 408 || code >= 500;
-    let kind = match code {
-        401 => ErrorKind::KeyRejected,
-        402 => ErrorKind::NoCredit,
-        408 => ErrorKind::Timeout,
-        429 if quota => ErrorKind::NoCredit,
-        429 => ErrorKind::RateLimited,
-        c if c >= 500 => ErrorKind::ProviderDown,
-        _ => ErrorKind::ProviderRefused,
-    };
+    let retryable = matches!(kind, ErrorKind::Timeout | ErrorKind::RateLimited | ErrorKind::ProviderDown);
     ProviderError {
-        message: msg,
+        message,
         retryable,
-        transient,
+        transient: retryable && (code == 408 || code >= 500),
         retry_after,
         kind,
     }
+}
+
+/// What a service said in the body of an error: its word for it, the text, and how long to wait.
+fn read_error(body: &[u8]) -> (String, String, Option<f64>) {
+    let secs = |v: &Value| {
+        v.as_f64().or_else(|| v.as_str().and_then(|s| parse_retry_after(Some(s)))).filter(|v| v.is_finite())
+    };
+    let clip = |t: &str| t.chars().take(300).collect::<String>();
+    let mut v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    if let Value::Array(list) = &mut v {
+        // Google wraps it in a list.
+        v = list.first_mut().map(Value::take).unwrap_or(Value::Null);
+    }
+    let Some(top) = v.as_object() else {
+        return Default::default();
+    };
+    let err = top.get("error").filter(|e| !e.is_null()).unwrap_or(&v);
+    let mut word = String::new();
+    for w in ["code", "type", "status"].iter().filter_map(|k| err.get(k)) {
+        word.push_str(&w.as_str().map_or_else(|| w.to_string(), str::to_string));
+        word.push(' ');
+    }
+    if let Some(c) = err.pointer("/details/error_code").and_then(Value::as_str) {
+        word.push_str(c);
+    }
+    let mut text = match err.get("message").or_else(|| err.get("detail")) {
+        Some(Value::String(t)) => clip(t),
+        Some(Value::Null) | None => err.as_str().map(clip).unwrap_or_default(),
+        Some(other) => clip(&other.to_string()),
+    };
+    // OpenRouter passes on what the service behind it said.
+    if let Some(raw) = err.pointer("/metadata/raw").and_then(Value::as_str).filter(|r| !r.trim().is_empty()) {
+        let inner = serde_json::from_str::<Value>(raw).ok();
+        let said = inner
+            .as_ref()
+            .and_then(|i| i.pointer("/error/message").or_else(|| i.get("message")))
+            .and_then(Value::as_str)
+            .unwrap_or(raw);
+        let who = err.pointer("/metadata/provider_name").and_then(Value::as_str).unwrap_or("the provider");
+        text = clip(&format!("{text}; {who} said: {said}"));
+    }
+    let wait = err.get("retry_after").and_then(secs).or_else(|| top.get("retry_after").and_then(secs)).or_else(|| {
+        // Google: {"details": [{"retryDelay": "34s"}]}
+        let list = err.get("details")?.as_array()?;
+        let raw = list.iter().find_map(|d| d.get("retryDelay")?.as_str())?;
+        raw.strip_suffix('s')?.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0)
+    });
+    (word.trim().to_string(), text, wait)
+}
+
+pub(crate) fn http_error(code: u16, resp: ureq::Response) -> ProviderError {
+    let header_ra = parse_retry_after(resp.header("Retry-After"));
+    let mut buf = Vec::new();
+    let _ = resp.into_reader().take(8192).read_to_end(&mut buf);
+    let (word, detail, body_ra) = read_error(&buf);
+    let mut e = classify_error(code, &word, &detail, String::new(), header_ra.or(body_ra));
+    let hint = match (e.kind, code) {
+        (ErrorKind::KeyRejected, _) => ": the API key was rejected (check the key file in ~/.config/chelus)",
+        (ErrorKind::NoCredit, _) => ": the provider account is out of balance",
+        (_, 429) => ": rate limited by the provider",
+        (_, c) if c >= 500 => ": provider server error",
+        _ => "",
+    };
+    e.message = format!("model API returned HTTP {code}{hint}");
+    if !detail.is_empty() {
+        e.message.push_str(&format!(" ({detail})"));
+    }
+    e
 }
 
 pub fn parse_and_validate_response(raw: &[u8]) -> Result<Value, ProviderError> {
@@ -510,7 +648,7 @@ pub fn parse_and_validate_response(raw: &[u8]) -> Result<Value, ProviderError> {
     validate_response(&data, &preview)
 }
 
-fn unexpected(preview: &str) -> ProviderError {
+pub(crate) fn unexpected(preview: &str) -> ProviderError {
     ProviderError::retryable(
         format!("unexpected response from model API: {preview:?}"),
         true,
@@ -615,34 +753,37 @@ fn clamp_call_id(id: &str) -> String {
     }
 }
 
-struct WireCallIds {
+/// Gives each tool call an id the service accepts, and its result the same one.
+pub(crate) struct WireCallIds {
+    clean: fn(&str) -> String,
     seen: std::collections::HashMap<String, usize>,
     queues: std::collections::HashMap<String, std::collections::VecDeque<String>>,
 }
 
 impl WireCallIds {
-    fn new() -> Self {
+    pub(crate) fn with(clean: fn(&str) -> String) -> Self {
         Self {
+            clean,
             seen: std::collections::HashMap::new(),
             queues: std::collections::HashMap::new(),
         }
     }
 
-    fn for_call(&mut self, raw: &str) -> String {
-        let base = clamp_call_id(raw);
+    pub(crate) fn for_call(&mut self, raw: &str) -> String {
+        let base = (self.clean)(raw);
         let n = self.seen.entry(base.clone()).or_insert(0);
         let wire = if *n == 0 {
             base.clone()
         } else {
-            clamp_call_id(&format!("{base}_dup{}", *n))
+            (self.clean)(&format!("{base}_dup{}", *n))
         };
         *n += 1;
         self.queues.entry(base).or_default().push_back(wire.clone());
         wire
     }
 
-    fn for_output(&mut self, raw: &str) -> String {
-        let base = clamp_call_id(raw);
+    pub(crate) fn for_output(&mut self, raw: &str) -> String {
+        let base = (self.clean)(raw);
         self.queues
             .get_mut(&base)
             .and_then(|q| q.pop_front())
@@ -693,7 +834,7 @@ fn content_to_codex_parts(content: Option<&Value>, text_type: &str) -> Vec<Value
 pub fn build_codex_payload(s: &Settings, messages: &[Value], tools: &[Value]) -> Value {
     let mut instructions_parts: Vec<String> = Vec::new();
     let mut input: Vec<Value> = Vec::new();
-    let mut wire_ids = WireCallIds::new();
+    let mut wire_ids = WireCallIds::with(clamp_call_id);
 
     for (msg_idx, msg) in messages.iter().enumerate() {
         let Some(obj) = msg.as_object() else {
@@ -724,6 +865,20 @@ pub fn build_codex_payload(s: &Settings, messages: &[Value], tools: &[Value]) ->
                 }
             }
             "assistant" => {
+                if let Some(items) = msg.pointer("/_carry/items").and_then(Value::as_array) {
+                    let calls = obj.get("tool_calls").and_then(Value::as_array);
+                    input.extend(items.iter().filter_map(|item| {
+                        let Some(id) = item.get("call_id").and_then(Value::as_str) else {
+                            return Some(item.clone());
+                        };
+                        // Without a call that was dropped as a repeat.
+                        calls?.iter().find(|c| c.get("id").and_then(Value::as_str) == Some(id))?;
+                        let mut item = item.clone();
+                        item["call_id"] = Value::String(wire_ids.for_call(id));
+                        Some(item)
+                    }));
+                    continue;
+                }
                 let parts = content_to_codex_parts(obj.get("content"), "output_text");
                 if !parts.is_empty() {
                     input.push(json!({
@@ -959,7 +1114,7 @@ fn codex_output_to_message(
     Value::Object(out)
 }
 
-fn codex_sse_error(event_val: &Value) -> ProviderError {
+fn codex_sse_error(event_val: &Value, who: &str) -> ProviderError {
     let err_obj = event_val
         .get("response")
         .and_then(|r| r.get("error"))
@@ -974,7 +1129,10 @@ fn codex_sse_error(event_val: &Value) -> ProviderError {
     let msg = err_obj
         .get("message")
         .and_then(Value::as_str)
-        .unwrap_or("Codex Responses API returned an error");
+        .unwrap_or("it returned an error");
+    if code.contains("insufficient_quota") {
+        return ProviderError::permanent(format!("{who} error: {msg}")).of(ErrorKind::NoCredit);
+    }
     let limited = code.contains("rate_limit") || code.contains("usage_limit");
     let kind = if limited { ErrorKind::RateLimited } else { ErrorKind::ProviderRefused };
     let retryable = code.contains("rate_limit")
@@ -982,33 +1140,38 @@ fn codex_sse_error(event_val: &Value) -> ProviderError {
         || code.contains("overloaded")
         || code.contains("timeout");
     if retryable {
-        let e = ProviderError::retryable(format!("Codex API error ({code}): {msg}"), code != "rate_limit", None);
+        let e = ProviderError::retryable(format!("{who} error ({code}): {msg}"), code != "rate_limit", None);
         if limited { e.of(kind) } else { e }
     } else {
-        ProviderError::permanent(format!("Codex API error: {msg}")).of(kind)
+        ProviderError::permanent(format!("{who} error: {msg}")).of(kind)
     }
 }
 
 /// Parse a Codex Responses API SSE stream (or plain JSON fallback) into Chelus's normalized assistant message.
 pub fn parse_codex_sse(raw: &[u8]) -> Result<Value, ProviderError> {
+    parse_responses(raw, "Codex API").map(|(msg, _)| msg)
+}
+
+/// The answer, and the items it was made of.
+pub(crate) fn parse_responses(raw: &[u8], who: &str) -> Result<(Value, Vec<Value>), ProviderError> {
     let text = String::from_utf8_lossy(raw);
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Err(ProviderError::retryable("empty response from Codex API", true, None));
+        return Err(ProviderError::retryable(format!("empty response from {who}"), true, None));
     }
     // Plain JSON fallback (e.g. non-streaming proxies or mock servers).
     if trimmed.starts_with('{') {
         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
             if let Some(err) = val.get("error").filter(|v| !v.is_null()) {
-                return Err(codex_sse_error(&json!({ "error": err })));
+                return Err(codex_sse_error(&json!({ "error": err }), who));
             }
             if let Some(items) = val.get("output").and_then(Value::as_array) {
                 let status = val.get("status").and_then(Value::as_str).unwrap_or("completed");
                 let usage = val.get("usage").unwrap_or(&Value::Null);
-                return Ok(codex_output_to_message(items, "", usage, status));
+                return Ok((codex_output_to_message(items, "", usage, status), items.clone()));
             }
             if val.get("choices").is_some() {
-                return parse_and_validate_response(raw);
+                return Ok((parse_and_validate_response(raw)?, Vec::new()));
             }
         }
     }
@@ -1136,7 +1299,7 @@ pub fn parse_codex_sse(raw: &[u8]) -> Result<Value, ProviderError> {
                 }
             }
             "response.failed" | "error" => {
-                return Err(codex_sse_error(&val));
+                return Err(codex_sse_error(&val, who));
             }
             _ => {}
         }
@@ -1184,7 +1347,7 @@ pub fn parse_codex_sse(raw: &[u8]) -> Result<Value, ProviderError> {
     if !saw_event {
         let preview: String = trimmed.chars().take(240).collect();
         return Err(ProviderError::retryable(
-            format!("unexpected non-SSE response from Codex API: {preview:?}"),
+            format!("unexpected non-SSE response from {who}: {preview:?}"),
             true,
             None,
         ));
@@ -1210,12 +1373,8 @@ pub fn parse_codex_sse(raw: &[u8]) -> Result<Value, ProviderError> {
         }
     }
 
-    Ok(codex_output_to_message(
-        &items,
-        &delta_text,
-        &terminal_usage,
-        &terminal_status,
-    ))
+    let msg = codex_output_to_message(&items, &delta_text, &terminal_usage, &terminal_status);
+    Ok((msg, items))
 }
 
 fn is_official_codex_url(base_url: &str) -> bool {
@@ -1290,13 +1449,14 @@ fn codex_open(
 impl ProviderClient {
     fn chat_once_codex(
         &self,
+        agent: &ureq::Agent,
         s: &Settings,
         messages: &[Value],
         tools: &[Value],
     ) -> Result<Value, ProviderError> {
         let body = encode(&build_codex_payload(s, messages, tools))?;
         let deadline = Instant::now() + Duration::from_secs_f64(s.request_deadline.max(1.0));
-        let resp = codex_open(&self.agent, s, &body, false)?;
+        let resp = codex_open(agent, s, &body, false)?;
         let raw = read_until(resp.into_reader(), deadline, s.request_deadline)?;
         parse_codex_sse(&raw)
     }

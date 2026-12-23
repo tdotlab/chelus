@@ -3,7 +3,6 @@ package com.chelus;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.text.Editable;
-import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
@@ -127,8 +126,8 @@ final class Shelf extends FrameLayout {
 
     void close() {
         if (stack.isEmpty()) return;
-        stack.clear();
         hideKeyboard();
+        stack.clear();
         drawn++;
         setVisibility(GONE);
         list.removeAllViews();
@@ -154,7 +153,7 @@ final class Shelf extends FrameLayout {
 
     void clear() { list.removeAllViews(); }
 
-    /** An empty place further up the page, to fill or change later. */
+    /** An empty place at this point of the page, to fill or change later. */
     LinearLayout slot() {
         LinearLayout l = new LinearLayout(getContext());
         l.setOrientation(LinearLayout.VERTICAL);
@@ -167,40 +166,17 @@ final class Shelf extends FrameLayout {
         LinearLayout was = list;
         slot.removeAllViews();
         list = slot;
-        draw.run();
-        list = was;
+        try {
+            draw.run();
+        } finally {
+            list = was;
+        }
     }
 
-    /** One line in that place: how something went. */
-    void say(LinearLayout slot, String words, boolean bad) {
-        slot.removeAllViews();
-        if (words.isEmpty()) return;
-        TextView t = look.prose(words, 14, bad ? look.bad : look.mute);
-        t.setPadding(look.px(10), look.px(8), look.px(10), look.px(4));
-        slot.addView(t);
-        slot.announceForAccessibility(words);
-    }
-
-    /** A line to type in. A secret one shows dots, and the keyboard is told not to learn from it. */
-    EditText field(String hint, boolean secret) {
-        EditText e = new EditText(getContext());
-        e.setBackground(look.box(look.card, look.rule, 14));
-        e.setHint(hint);
-        e.setHintTextColor(look.mute);
-        e.setTextColor(look.ink);
-        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        e.setSingleLine();
-        e.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD
-                : InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
-        e.setTypeface(Look.SANS); // After the input type, which picks a typewriter face for secrets.
-        e.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        if (secret) e.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
-        e.setPadding(look.px(14), 0, look.px(14), 0);
-        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, look.px(48));
-        l.setMargins(look.px(4), look.px(6), look.px(4), look.px(4));
-        list.addView(e, l);
-        return e;
+    /** One line in that place, such as how something went. */
+    void say(LinearLayout slot, String words) {
+        into(slot, () -> { if (!words.isEmpty()) note(words); });
+        if (!words.isEmpty()) slot.announceForAccessibility(words);
     }
 
     void typed(EditText in, Runnable then) {
@@ -215,24 +191,39 @@ final class Shelf extends FrameLayout {
         getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
     }
 
-    /** A code to read or type over somewhere else. */
-    void big(String words) {
-        TextView t = look.mono(words, 26, look.ink);
-        t.setTextIsSelectable(true);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(look.px(10), look.px(18), look.px(10), look.px(18));
-        t.setBackground(look.box(look.card, look.rule, 16));
-        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, WRAP);
-        l.setMargins(look.px(4), look.px(6), look.px(4), look.px(6));
-        list.addView(t, l);
-    }
-
+    /** The thing this page is for. */
     void mainButton(String name, Runnable tap) {
         TextView t = look.mainButton(name);
         t.setOnClickListener(v -> tap.run());
-        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, look.px(48));
-        l.setMargins(look.px(4), look.px(6), look.px(4), 0);
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, WRAP);
+        l.setMargins(look.px(2), look.px(8), look.px(2), 0);
         list.addView(t, l);
+    }
+
+    /** Draws this page again if it's the one on top. */
+    void redraw(Page page) {
+        if (!stack.isEmpty() && stack.get(stack.size() - 1).page == page) draw();
+    }
+
+    /** A box to type in. What is in it is never saved with the screen's state. */
+    EditText field(String hint, String already, int type) {
+        EditText e = new EditText(getContext());
+        e.setSaveEnabled(false);
+        e.setInputType(type);
+        e.setTypeface(Look.SANS); // A password type picks a typewriter face.
+        e.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        e.setHint(hint);
+        e.setText(already);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        e.setTextColor(look.ink);
+        e.setHintTextColor(look.mute);
+        e.setBackground(look.box(look.card, look.rule, 16));
+        e.setPadding(look.px(14), look.px(10), look.px(14), look.px(10));
+        e.setMinHeight(look.px(48));
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, WRAP);
+        l.setMargins(look.px(2), look.px(8), look.px(2), 0);
+        list.addView(e, l);
+        return e;
     }
 
     /** A line to tap, or just to read when tap is null. */

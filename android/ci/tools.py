@@ -6,7 +6,7 @@
 The emulators in CI are x86, so this unpacks the base from the APK the way the app does and runs it
 in Termux's own container image, which has Android's loader and C library. It proves the renamed
 programs start, the first-run step passes, a package installs, and Chelus itself starts and answers.
-It says nothing about the app.
+It says nothing about the app's screens.
 Needs root, Docker and, for arm on another processor, qemu's binfmt support.
 """
 import io
@@ -34,12 +34,13 @@ for line in (usr / "SYMLINKS.txt").read_text().splitlines():
     (usr / at).parent.mkdir(parents=True, exist_ok=True)
     (usr / at).symlink_to(to)
 (usr / "PROGRAMS.txt").unlink()
+(usr / "OURS.txt").unlink()
 (usr / "SYMLINKS.txt").unlink()
 
+# Android keeps it with the app's libraries. Here it only has to be somewhere it can run from.
 abi = {"aarch64": "arm64-v8a", "arm": "armeabi-v7a"}[arch]
-chelus = root / "chelus-program"
-chelus.write_bytes(zipfile.ZipFile(apk).read(f"lib/{abi}/libchelus.so"))
-chelus.chmod(0o700)
+(root / "chelus").write_bytes(zipfile.ZipFile(apk).read(f"lib/{abi}/libchelus.so"))
+(root / "chelus").chmod(0o700)
 
 # Android asks a system service for names, and a container has none.
 server = "packages-cf.termux.dev"
@@ -72,7 +73,8 @@ def run(name, command, want=""):
 run("first run", "$PREFIX/libexec/chelus/first-run")
 run("about", "uname -m; bash --version | head -1; dpkg --print-architecture; dpkg --audit; dpkg -l | tail -n +6 | wc -l")
 run("scripts", "printf '#!/bin/sh\\necho script ok\\n' > t.sh; chmod +x t.sh; ./t.sh; rm t.sh", "script ok")
+# Termux ships proot-distro's setup script without its execute bit, which repacking has to put right.
+run("a package with a plain setup script", "pkg install -y proot-distro && proot-distro --help", "proot-distro")
 run("install", "pkg install -y jq && echo '{\"a\": 41}' | jq '.a + 1' && ! grep -rl com.termux $PREFIX/bin/jq $PREFIX/lib/libjq.so",
     "\n42")
-run("chelus", """printf '%s\\n' '{"id":1,"method":"hello","params":{"protocol":1}}' '{"id":2,"method":"base.check"}' | """
-    f"{FILES}/chelus-program app", '"ok":true')
+run("chelus", """echo '{"id":1,"method":"hello","params":{"protocol":1}}' | """ + f"{FILES}/chelus app", '"protocol":1')

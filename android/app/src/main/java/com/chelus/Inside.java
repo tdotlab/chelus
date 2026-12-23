@@ -82,11 +82,8 @@ final class Inside extends FrameLayout {
         in.addView(top);
 
         LinearLayout first = group(in);
-        row(first, "Look", look.dark ? "Dark" : "Light", v -> acts.dark(!look.dark));
         model = row(first, "Model", "", v -> acts.model());
-        model.setSingleLine();
-        model.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        model.setMaxWidth(wide - look.px(140));
+        row(first, "Look", look.dark ? "Dark" : "Light", v -> acts.dark(!look.dark));
 
         LinearLayout second = group(in);
         row(second, "Test build", version(c), null);
@@ -125,9 +122,8 @@ final class Inside extends FrameLayout {
 
     void refresh() {
         word.setText(MainActivity.now(chelus));
-        model.setText(chelus.model == null ? "" : chelus.model.ready ? chelus.model.name : "None yet");
-        line.setText(chelus.standIn ? "This is a stand-in, not Chelus yet.\nIt can't think or touch your phone. The terminal is real."
-                : "Chelus " + chelus.version);
+        line.setText(chelus.version.isEmpty() ? "" : "Chelus " + chelus.version);
+        model.setText(chelus.model.ready ? chelus.model.name : "Not set");
     }
 
     private LinearLayout group(LinearLayout in) {

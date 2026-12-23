@@ -15,14 +15,14 @@ Planned target matrix:
 Companion work:
 - Update `install.sh` to fetch the matching prebuilt release binary (with SHA-256 checksum verification) and fall back to compiling from source only when no binary matches.
 
-## 2. Near-term ARM64 Android/Termux build
+## 2. Past the phone
 
-- Build and verify an `aarch64` binary for modern ARM64 Android/Termux phones (faster on-device verification and testing than 32-bit legacy hardware).
-- Document exact Termux packaging/install steps alongside `scripts/termux-boot-chelus.sh`.
+- Kindle: reboot test, then exercise tools and the Telegram bridge on the device.
+- Ship static musl binaries so devices with no compiler don't need a cross-build (part of §1).
 
 ## 3. Footprint & "no presence" engineering
 
-Chelus's defining identity is doing real persistent agent work in roughly **8–9 MB of RAM**.
+Chelus's defining identity is doing real persistent agent work in roughly **5 MB of RAM**.
 
 - Add reproducible **QEMU / multi-arch container benchmarks** measuring idle RSS, peak RSS during turns/compaction/notes indexing, cold-start latency, and stripped binary size across architectures.
 - Profile allocator and SQLite page-cache defaults (`PRAGMA cache_size`, `mmap_size`) to see how far RSS can be pushed down without harming usability.

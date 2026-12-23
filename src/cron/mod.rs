@@ -945,7 +945,7 @@ fn finish_and_deliver(
     }
     let mut msg = format!("[scheduled] {}", updated.name);
     if matches!(kind, "late" | "catch_up") {
-        msg.push_str(" (ran late: the phone or Chelus was asleep or off at the scheduled time)");
+        msg.push_str(" (ran late: the device or Chelus was asleep or off at the scheduled time)");
     }
     msg.push('\n');
     msg.push_str(&res.text);

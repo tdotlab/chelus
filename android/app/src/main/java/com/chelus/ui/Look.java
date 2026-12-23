@@ -119,10 +119,9 @@ public final class Look {
         t.setTypeface(MEDIUM);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(px(44));
-        t.setPadding(px(14), 0, px(14), 0);
         Drawable d = press(box(fill, stroke, 9), fill == 0 ? bg : fill);
         t.setBackground(new InsetDrawable(d, 0, px(4), 0, px(4)));
-        t.setPadding(px(14), 0, px(14), 0);
+        t.setPadding(px(14), px(10), px(14), px(10)); // with large text a button can take two lines
         t.setClickable(true);
         t.setFocusable(true);
         role(t, "android.widget.Button");
@@ -148,6 +147,19 @@ public final class Look {
         v.setFocusable(true);
         role(v, "android.widget.Button");
         return v;
+    }
+
+    /** Tells screen readers that this is one of several options, and whether it is the one. */
+    public static void radio(View v, boolean on) {
+        v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo n) {
+                super.onInitializeAccessibilityNodeInfo(host, n);
+                n.setClassName("android.widget.RadioButton");
+                n.setCheckable(true);
+                n.setChecked(on);
+            }
+        });
     }
 
     /** Tells screen readers what a plain view acts as. */

@@ -54,6 +54,8 @@ struct App {
     bell: approvals::Bell,
     jobs: jobs::Desk,
     signin: Mutex<Option<Arc<AtomicBool>>>,
+    /// The models last listed, with what each can do about reasoning.
+    offered: Mutex<Vec<setup::Offer>>,
     plans: Mutex<Vec<packages::Plan>>,
     changing_packages: Mutex<()>,
     /// Turns that wait for an approval right now.
@@ -100,10 +102,10 @@ fn host(s: &Settings) -> String {
     if s.is_codex() {
         return "ChatGPT".to_string();
     }
-    url::Url::parse(&s.base_url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .unwrap_or_else(|| "the model service".to_string())
+    match setup::host_of(&s.base_url) {
+        h if h.is_empty() => "the model service".to_string(),
+        h => h,
+    }
 }
 
 impl App {
@@ -119,6 +121,7 @@ impl App {
             bell: approvals::Bell::default(),
             jobs: jobs::Desk::default(),
             signin: Mutex::new(None),
+            offered: Mutex::new(Vec::new()),
             plans: Mutex::default(),
             changing_packages: Mutex::new(()),
             asking: AtomicUsize::new(0),
@@ -181,7 +184,12 @@ impl App {
     fn model(&self) -> Value {
         let s = self.settings();
         let mut v = json!({
-            "provider": if s.is_codex() { "codex" } else { s.provider.as_str() },
+            "provider": match crate::providers::of(&s) {
+                _ if s.is_codex() => "codex",
+                Some(p) => p.id,
+                None => s.provider.as_str(),
+            },
+            "provider_name": crate::providers::label(&s),
             "model": s.model,
             "reasoning": setup::reasoning(&s),
             "ready": true,
@@ -299,9 +307,10 @@ fn start(app: &Arc<App>, p: &Value) -> Result<Ready, AppError> {
     *lock(&app.folder) = s.workdir.clone();
     let _ = crate::fs_util::ensure_dir_0700(&s.data_dir);
     let guard = only_one(&s)?;
+    // The app may be the first thing to run here, so it brings the starter skills too.
+    crate::manage::seed_starter_skills_once(&s, false);
     let store = app.store()?;
     chat::prepare(&store).map_err(db_error)?;
-    crate::manage::seed_starter_skills_once(&s, false);
     Ok(Ready { app: Arc::clone(app), store, scheduler: None, _lock: guard })
 }
 
@@ -477,8 +486,12 @@ fn handle(app: &Arc<App>, store: &Store, method: &str, p: Value) -> Act {
         "chat" | "approval" | "grant" | "shell" => chat::handle(app, store, method, p),
         "job" => Act::Now(jobs::handle(app, store, method, &p)),
         "storage" | "package" => package_method(app, method, p),
-        "signin" | "key" | "model" => setup::handle(app, method, p),
+        "signin" | "key" | "model" | "provider" => setup::handle(app, method, p),
         "memory" | "note" | "skill" | "change" => library::handle(app, method, p),
+        "device" if method == "device.wake" => {
+            crate::stream::wake();
+            Act::Now(Ok(json!({})))
+        }
         "device" if method == "device.battery" => {
             let mut v = serde_json::Map::new();
             if let Some(n) = p.get("percent").and_then(Value::as_f64) {

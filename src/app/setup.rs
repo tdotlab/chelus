@@ -1,6 +1,5 @@
 //! First run: signing in, checking a key, and choosing a model.
 
-use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,14 +10,14 @@ use super::errors::{AppError, Reply};
 use super::{lock, maybe, params, unknown, Act, App};
 use crate::codex_auth::{self, CODEX_BASE_URL, CODEX_CLIENT_ID};
 use crate::config::Settings;
-use crate::provider::{http_error, transport_error, ProviderError};
-use crate::setup::{default_codex_efforts, save_key_file, write_config_updates};
+use crate::provider::ProviderError;
+use crate::providers::{self, Model, Provider, CUSTOM, CUSTOM_KEY_FILE};
+use crate::setup::{default_codex_efforts, key_place, save_key_file, service_lines, write_config_updates};
 use crate::store::now_secs;
 use crate::stream::pause;
 
 const CODE_LASTS_S: f64 = 900.0;
 const FIRST_CODEX_MODEL: &str = "gpt-6-luna";
-const LIST_MAX: u64 = 4 * 1024 * 1024;
 
 pub fn reasoning(s: &Settings) -> &str {
     if s.thinking { &s.reasoning_effort } else { "off" }
@@ -58,6 +57,8 @@ pub fn handle(app: &Arc<App>, method: &str, p: Value) -> Act {
         "signin.status" => Act::Now(Ok(status(&app.settings()))),
         "key.check" => Act::Later(Box::new(move || check(&p))),
         "key.save" => Act::Now(save_key(app, &p)),
+        "provider.list" => Act::Now(Ok(list_providers(&app.settings()))),
+        "provider.use" => Act::Now(use_provider(app, &p)),
         "model.list" => Act::Later(Box::new(move || models(&a.settings()))),
         "model.set" => Act::Now(set_model(app, &p)),
         _ => unknown(method),
@@ -189,8 +190,90 @@ fn wait(
 
 struct Service {
     provider: String,
+    known: Option<&'static Provider>,
     base_url: String,
     key_file: &'static str,
+}
+
+/// The id the app knows the current service by.
+fn current(s: &Settings) -> &str {
+    if s.is_codex() {
+        "codex"
+    } else if s.is_local() {
+        "local"
+    } else {
+        providers::of(s).map_or(CUSTOM, |p| p.id)
+    }
+}
+
+/// Every service the person can pick, in the order to show them.
+fn list_providers(s: &Settings) -> Value {
+    let now = current(s);
+    let mut list: Vec<Value> = providers::PROVIDERS
+        .iter()
+        .map(|p| {
+            json!({
+                "id": p.id, "name": p.name, "note": p.note, "kind": "key", "key_url": p.key_url,
+                "ready": key_place(s, p).is_some(), "active": now == p.id,
+            })
+        })
+        .collect();
+    list.push(json!({
+        "id": "codex", "name": "ChatGPT", "note": "Sign in with a Plus or Pro plan, no key", "kind": "signin",
+        "ready": codex_auth::load_tokens(s).ok().flatten().is_some(), "active": now == "codex",
+    }));
+    let mut other = json!({
+        "id": CUSTOM, "name": "Another service", "note": "Anything OpenAI-compatible, by its address", "kind": "address",
+        "ready": now == CUSTOM && crate::config::load_api_key(s).is_ok(), "active": now == CUSTOM,
+    });
+    if now == CUSTOM {
+        other["base_url"] = json!(s.base_url);
+    }
+    list.push(other);
+    json!({ "providers": list, "current": now })
+}
+
+/// Thinking for a model nobody has chosen a level for yet.
+fn fresh_level(levels: &[impl AsRef<str>]) -> [(&'static str, toml::Value); 2] {
+    let (on, level) = providers::first_level(levels);
+    [("thinking", toml::Value::Boolean(on)), ("reasoning_effort", text(level))]
+}
+
+/// Goes over to a service that already has its key or sign-in.
+fn use_provider(app: &App, p: &Value) -> Reply {
+    let s = app.settings();
+    let id = params(p, "provider")?;
+    let model = maybe(p, "model").map(good_model).transpose()?;
+    let same = current(&s) == id;
+    let mut updates = if id == "codex" {
+        if codex_auth::load_tokens(&s).ok().flatten().is_none() {
+            return Err(AppError::new("signed_out", "Chelus isn't signed in to ChatGPT yet."));
+        }
+        let model = model.unwrap_or_else(|| if same { s.model.clone() } else { FIRST_CODEX_MODEL.to_string() });
+        let base = if same { s.base_url.clone() } else { CODEX_BASE_URL.to_string() };
+        vec![("provider", text("codex")), ("base_url", text(&base)), ("model", text(&model))]
+    } else if same && id == CUSTOM {
+        vec![("model", text(model.as_deref().unwrap_or(&s.model)))]
+    } else if let Some(known) = providers::PROVIDERS.iter().find(|x| x.id == id) {
+        if key_place(&s, known).is_none() {
+            return Err(AppError::new("signed_out", format!("Chelus has no key for {} yet.", known.name)));
+        }
+        let mut lines = service_lines(&s, known);
+        let model = model.unwrap_or_else(|| if same { s.model.clone() } else { known.model.to_string() });
+        if !same {
+            lines.extend(fresh_level(providers::levels(known, &model)));
+        }
+        lines.push(("model", text(&model)));
+        lines
+    } else {
+        return Err(AppError::bad("There is no saved service by that name."));
+    };
+    if id == "codex" && !same {
+        updates.extend(fresh_level(&["medium"]));
+    }
+    let v = save(app, &s, &updates)?;
+    app.jobs.poke();
+    Ok(v)
 }
 
 /// A key may only travel encrypted, or inside the phone or the home network.
@@ -216,58 +299,44 @@ fn service(p: &Value) -> Result<(Service, String), AppError> {
     if base.as_deref().is_some_and(|b| !safe_address(b)) {
         return Err(AppError::bad("base_url must start with https://"));
     }
-    let (default, key_file) = match params(p, "provider")? {
-        "deepseek" => ("https://api.deepseek.com", "deepseek.key"),
-        "openai" => ("https://api.openai.com/v1", "openai.key"),
-        _ => return Err(AppError::bad("provider must be deepseek or openai")),
+    let id = params(p, "provider")?;
+    let named = providers::PROVIDERS.iter().find(|x| x.id == id);
+    let (base_url, key_file) = match (named, base) {
+        (Some(p), base) => (base.unwrap_or_else(|| p.base_url.to_string()), p.key_file),
+        (None, Some(base)) if id == CUSTOM => (base, CUSTOM_KEY_FILE),
+        (None, None) if id == CUSTOM => return Err(AppError::bad("base_url is missing")),
+        _ => return Err(AppError::bad("There is no provider by that name; provider.list has them.")),
     };
-    let base_url = base.unwrap_or_else(|| default.to_string());
-    Ok((Service { provider: params(p, "provider")?.to_string(), base_url, key_file }, key))
-}
-
-/// The service's model names, or nothing if it has no such list.
-fn list_models(http: &ureq::Agent, base: &str, key: &str) -> Result<Option<Vec<String>>, ProviderError> {
-    let mut req = http.get(&format!("{base}/models")).set("Accept", "application/json");
-    if !key.is_empty() {
-        req = req.set("Authorization", &format!("Bearer {key}"));
+    // `openai` has always stood for any compatible service, so there the address decides.
+    let known = if id == "openai" { providers::by_address(&base_url) } else { named };
+    // A key must not go to one service while it is meant for another.
+    if id != "openai" && providers::by_address(&base_url).is_some_and(|other| other.id != id) {
+        return Err(AppError::bad("That address belongs to another service in the list."));
     }
-    let resp = match req.call() {
-        Ok(r) => r,
-        Err(ureq::Error::Status(404 | 405 | 501, _)) => return Ok(None),
-        Err(ureq::Error::Status(403, r)) => {
-            let mut e = http_error(401, r);
-            e.message = e.message.replace("HTTP 401", "HTTP 403");
-            return Err(e);
-        }
-        Err(ureq::Error::Status(code, r)) => return Err(http_error(code, r)),
-        Err(ureq::Error::Transport(t)) => return Err(transport_error(base, &t)),
-    };
-    let mut raw = Vec::new();
-    let _ = resp.into_reader().take(LIST_MAX).read_to_end(&mut raw);
-    let v: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-    let Some(list) = v.get("data").and_then(Value::as_array) else {
-        return Ok(None);
-    };
-    let mut names: Vec<String> = list
-        .iter()
-        .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_string))
-        .collect();
-    names.sort();
-    names.dedup();
-    Ok(Some(names))
+    Ok((Service { provider: id.to_string(), known, base_url, key_file }, key))
 }
 
-fn host_of(base: &str) -> String {
+/// What to call a service in messages.
+pub(super) fn host_of(base: &str) -> String {
+    if let Some(p) = providers::by_address(base) {
+        return p.name.to_string();
+    }
     url::Url::parse(base).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| base.to_string())
 }
 
 fn check(p: &Value) -> Reply {
     let (sv, key) = service(p)?;
     let http = agent();
-    let names = list_models(&http, &sv.base_url, &key).map_err(|e| AppError::from_provider(&e, &host_of(&sv.base_url)))?;
-    // Some services show the list to anyone, which says nothing about the key.
-    let checked = names.is_some() && !matches!(list_models(&http, &sv.base_url, ""), Ok(Some(_)));
-    Ok(json!({ "ok": true, "checked": checked, "models": names.unwrap_or_default() }))
+    let failed = |e: ProviderError| AppError::from_provider(&e, &host_of(&sv.base_url));
+    let list = providers::fetch_models(&http, sv.known, &sv.base_url, &key).map_err(failed)?;
+    let checked = match &list {
+        Some(_) => providers::key_works(&http, sv.known, &sv.base_url, &key).map_err(failed)? == Some(true),
+        None => false,
+    };
+    let names: Vec<&str> = list.iter().flatten().map(|m| m.id.as_str()).collect();
+    let usual = sv.known.filter(|_| names.is_empty()).map(providers::usual_models).unwrap_or_default();
+    let rows: Vec<Value> = list.iter().flatten().chain(&usual).map(row).collect();
+    Ok(json!({ "ok": true, "checked": checked, "models": names, "list": rows }))
 }
 
 fn save_key(app: &App, p: &Value) -> Reply {
@@ -275,9 +344,11 @@ fn save_key(app: &App, p: &Value) -> Reply {
     let s = app.settings();
     let model = match maybe(p, "model") {
         Some(m) => good_model(m)?,
-        None if s.provider == sv.provider => s.model.clone(),
-        None if sv.provider == "deepseek" => Settings::default().model,
-        None => return Err(AppError::bad("model is missing")),
+        None if s.provider == sv.provider && s.base_url == sv.base_url => s.model.clone(),
+        None => match sv.known {
+            Some(p) => p.model.to_string(),
+            None => return Err(AppError::bad("model is missing")),
+        },
     };
     save_key_file(&s, sv.key_file, &key).map_err(|e| AppError::from_text(&e.0, "internal"))?;
     let mut updates = vec![
@@ -288,9 +359,14 @@ fn save_key(app: &App, p: &Value) -> Reply {
         ("api_key_file", text(sv.key_file)),
         ("model", text(&model)),
     ];
-    if s.provider != sv.provider {
-        updates.push(("thinking", toml::Value::Boolean(false)));
-        updates.push(("reasoning_effort", text("high")));
+    if s.provider != sv.provider || s.base_url != sv.base_url {
+        match sv.known.filter(|p| p.id != "deepseek") {
+            Some(p) => updates.extend(fresh_level(providers::levels(p, &model))),
+            None => {
+                updates.push(("thinking", toml::Value::Boolean(false)));
+                updates.push(("reasoning_effort", text("high")));
+            }
+        }
     }
     let v = save(app, &s, &updates)?;
     app.jobs.poke();
@@ -307,49 +383,41 @@ fn good_model(m: &str) -> Result<String, AppError> {
     Ok(m.to_string())
 }
 
-fn levels(s: &Settings) -> Vec<String> {
-    let mut out = vec!["off".to_string()];
-    if s.is_codex() {
-        out.extend(default_codex_efforts().into_iter().map(|e| e.0));
-    } else if s.provider == "deepseek" {
-        out.extend(["low", "high", "max"].map(str::to_string));
-    } else {
-        // Other services decide this by the model's name alone.
-        out.clear();
-    }
-    out
+fn row(m: &Model) -> Value {
+    json!({ "id": m.id, "name": m.name, "reasoning": m.levels })
 }
 
 fn models(s: &Settings) -> Reply {
     let from = |e: ProviderError| AppError::from_provider(&e, &super::host(s));
-    let row = |id: &str, name: &str, reasoning: &[String]| json!({ "id": id, "name": name, "reasoning": reasoning });
-    let default = levels(s);
-    let mut list: Vec<Value> = if s.is_codex() {
+    let known = providers::of(s);
+    let mut mine = Model::named(known, &s.model);
+    let mut list: Vec<Model> = if s.is_codex() {
+        let own = |efforts: &[(String, String)]| {
+            std::iter::once("off".to_string()).chain(efforts.iter().map(|e| e.0.clone())).collect::<Vec<_>>()
+        };
+        let default = own(&default_codex_efforts());
+        mine.levels = default.clone();
         let http = agent();
         let token = codex_auth::get_valid_access_token(&http, s, None, None).map_err(from)?;
         codex_auth::fetch_models(&http, &s.base_url, &token)
             .map_err(|e| AppError::from_text(&e, "provider_refused"))?
-            .iter()
+            .into_iter()
             .filter(|m| m.visible)
-            .map(|m| {
-                let mut own = vec!["off".to_string()];
-                own.extend(m.efforts.iter().map(|e| e.0.clone()));
-                row(&m.slug, &m.display_name, if m.efforts.is_empty() { &default } else { &own })
+            .map(|m| Model {
+                levels: if m.efforts.is_empty() { default.clone() } else { own(&m.efforts) },
+                id: m.slug,
+                name: m.display_name,
             })
             .collect()
     } else {
         let key = crate::config::load_api_key(s).map_err(|e| AppError::from_text(&e.0, "signed_out"))?;
-        list_models(&agent(), s.base_url.trim_end_matches('/'), &key)
-            .map_err(from)?
-            .unwrap_or_default()
-            .iter()
-            .map(|id| row(id, id, &default))
-            .collect()
+        let got = providers::fetch_models(&agent(), known, &s.base_url, &key).map_err(from)?.unwrap_or_default();
+        if got.is_empty() { known.map(providers::usual_models).unwrap_or_default() } else { got }
     };
-    if !list.iter().any(|m| m["id"] == s.model.as_str()) {
-        list.insert(0, row(&s.model, &s.model, &default));
+    if !list.iter().any(|m| m.id == s.model) {
+        list.insert(0, mine);
     }
-    Ok(json!({ "models": list, "current": s.model, "reasoning": reasoning(s) }))
+    Ok(json!({ "models": list.iter().map(row).collect::<Vec<_>>(), "current": s.model, "reasoning": reasoning(s) }))
 }
 
 fn set_model(app: &App, p: &Value) -> Reply {

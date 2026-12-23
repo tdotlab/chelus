@@ -61,7 +61,7 @@ fn threats() -> &'static [Threat] {
             Threat {
                 id: "read_secrets",
                 // Audit fix H10: catches Chelus's own secrets + non-cat readers!
-                re: Regex::new(r"(?i)(?:\b(?:cat|head|tail|less|more|sed|awk|python3?|base64|xxd|strings|cp|scp)\b[^\n]{0,80}(?:\.env\b|credentials|\.netrc|\.pgpass|id_rsa|id_ed25519|id_ecdsa|deepseek\.key|telegram\.token|brave\.key|history\.sqlite3|\.config/chel[uy]s|\.local/share/chel[uy]s)|<\s*(?:~|\$HOME)?/?(?:\.ssh/id_|\.config/chel[uy]s|\.env))").unwrap(),
+                re: Regex::new(r"(?i)(?:\b(?:cat|head|tail|less|more|sed|awk|python3?|base64|xxd|strings|cp|scp)\b[^\n]{0,80}(?:\.env\b|credentials|\.netrc|\.pgpass|id_rsa|id_ed25519|id_ecdsa|(?:deepseek|openrouter|anthropic|openai|gemini|xai|mistral|groq|moonshot|zai|custom)\.key|telegram\.token|brave\.key|history\.sqlite3|\.config/chel[uy]s|\.local/share/chel[uy]s)|<\s*(?:~|\$HOME)?/?(?:\.ssh/id_|\.config/chel[uy]s|\.env))").unwrap(),
             },
             Threat {
                 id: "ssh_backdoor",
@@ -77,7 +77,7 @@ fn threats() -> &'static [Threat] {
             },
             Threat {
                 id: "exfil_curl_data",
-                re: Regex::new(r"(?i)\bcurl\b[^\n]{0,160}(?:-d\s*=?\s*|--data(?:-raw|-binary|-urlencode)?[= ]+|-H\s+[^:\n]+:\s*)[^\n]{0,80}(?:\$\{?\w*(?:KEY|TOKEN|SECRET|PASS)|@[^\s]*?(?:id_|\.env|deepseek\.key|telegram\.token))").unwrap(),
+                re: Regex::new(r"(?i)\bcurl\b[^\n]{0,160}(?:-d\s*=?\s*|--data(?:-raw|-binary|-urlencode)?[= ]+|-H\s+[^:\n]+:\s*)[^\n]{0,80}(?:\$\{?\w*(?:KEY|TOKEN|SECRET|PASS)|@[^\s]*?(?:id_|\.env|(?:deepseek|openrouter|anthropic|openai|gemini|xai|mistral|groq|moonshot|zai|custom)\.key|telegram\.token))").unwrap(),
             },
             Threat {
                 id: "exfil_wget_post",

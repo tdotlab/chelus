@@ -66,7 +66,8 @@ fn secret_patterns() -> &'static [SecretPattern] {
                 keep_prefix_groups: false,
             },
             SecretPattern {
-                re: Regex::new(r"\bgsk_[A-Za-z0-9]{20,}").unwrap(),
+                // Groq, xAI, and the newer kind Google gives out.
+                re: Regex::new(r"\bgsk_[A-Za-z0-9]{20,}|\bxai-[A-Za-z0-9]{20,}|\bAQ\.[A-Za-z0-9_-]{30,}").unwrap(),
                 keep_prefix_groups: false,
             },
             SecretPattern {

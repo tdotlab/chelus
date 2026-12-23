@@ -120,7 +120,7 @@ fn a_key_is_checked_before_it_is_kept_and_never_shown() {
     assert_eq!(c.fails("key.check", p("not a key")), "key_rejected");
     assert!(!json!(c.log).to_string().contains(KEY), "a service that repeats the key doesn't leak it");
     let ok = c.ok("key.check", p(KEY));
-    assert_eq!(ok, json!({ "ok": true, "checked": true, "models": ["large", "small"] }));
+    assert_eq!((ok["ok"].as_bool(), ok["checked"].as_bool(), &ok["models"]), (Some(true), Some(true), &json!(["large", "small"])));
     assert!(!phone.path("cfg/openai.key").exists(), "checking keeps nothing");
     assert_eq!(c.fails("key.save", p(KEY)), "bad_request", "which model?");
     let mut save = p(KEY);

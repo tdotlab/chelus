@@ -6,6 +6,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use crate::fs_util::{expand_user, path_inside, realpath_lexically};
+use crate::providers;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -247,6 +248,44 @@ pub fn apply_profile(s: &mut Settings, given: &HashSet<String>) {
             s.reasoning_effort = "medium".to_string();
         }
     }
+    apply_provider(s, given);
+}
+
+/// Fills in what a service known by name needs, wherever the config file is silent.
+fn apply_provider(s: &mut Settings, given: &HashSet<String>) {
+    if s.is_local() || s.is_codex() || s.provider == "deepseek" {
+        return;
+    }
+    macro_rules! def {
+        ($field:ident, $val:expr) => {
+            if !given.contains(stringify!($field)) {
+                s.$field = $val;
+            }
+        };
+    }
+    if s.provider == providers::CUSTOM {
+        def!(base_url, String::new());
+        def!(api_key_env, String::new());
+        def!(api_key_file, providers::CUSTOM_KEY_FILE.to_string());
+        return;
+    }
+    if s.provider != "openai" {
+        if let Some(p) = providers::find(&s.provider) {
+            def!(base_url, p.base_url.to_string());
+            def!(api_key_env, p.key_env.to_string());
+            def!(api_key_file, p.key_file.to_string());
+            def!(model, p.model.to_string());
+            let (on, level) = providers::first_level(providers::levels(p, &s.model));
+            def!(thinking, on);
+            def!(reasoning_effort, level.to_string());
+        }
+    }
+    if let Some(p) = providers::of(s) {
+        // Thinking takes room and time.
+        def!(max_tokens, p.max_tokens);
+        def!(request_timeout, 300.0);
+        def!(request_deadline, 1800.0);
+    }
 }
 
 fn expect_str(val: &toml::Value, key: &str, path: &Path) -> Result<String, ConfigError> {
@@ -363,10 +402,25 @@ pub fn validate_settings(s: &Settings, path: &Path) -> Result<(), ConfigError> {
             "skill_approval in {p} must be \"ask\" or \"off\""
         )));
     }
-    if !matches!(s.provider.as_str(), "deepseek" | "openai" | "codex" | "openai-codex") {
+    if !s.is_codex() && !providers::is_known(&s.provider) {
+        let names: Vec<&str> = providers::PROVIDERS.iter().map(|p| p.id).collect();
         return Err(ConfigError(format!(
-            "provider in {p} must be \"deepseek\", \"openai\", or \"codex\""
+            "provider in {p} must be codex, custom, or one of: {}",
+            names.join(", ")
         )));
+    }
+    if s.base_url.trim().is_empty() {
+        return Err(ConfigError(format!("base_url is missing in {p}: provider \"{}\" needs the service's address", s.provider)));
+    }
+    // A key must not end up at another service because only one of the two lines was changed.
+    let own = providers::find(&s.provider).filter(|p| !matches!(p.id, "deepseek" | "openai"));
+    if let (Some(own), Some(other), false) = (own, providers::by_address(&s.base_url), s.is_local()) {
+        if own.id != other.id {
+            return Err(ConfigError(format!(
+                "provider in {p} is \"{}\", but base_url is {}'s address. Run `chelus setup`, or remove base_url",
+                s.provider, other.name
+            )));
+        }
     }
     let key_file_ok = !s.api_key_file.is_empty()
         && Path::new(&s.api_key_file).file_name().map(|n| n.to_string_lossy().into_owned())

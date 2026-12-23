@@ -67,4 +67,3 @@ Typical mistakes: wrong answers about a file it has just read (asked which list 
 ## Not yet done
 
 - **Prompt cache across server restarts:** llama-server keeps the cached prompt only while it runs. Saving and restoring the slot (`--slot-save-path`) would make the first turn after a restart cheap.
-- **Any API key provider in the setup flow:** the full profile already talks to any OpenAI-compatible API (see the README); there's no guided setup for it.

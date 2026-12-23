@@ -46,7 +46,10 @@ When `chelus` is invoked internally as `chelus __job-worker <meta> <cmd>`, `src/
 
 ### Agent core & providers
 - `agent.rs` — turn loop, system prompt assembly, tool dispatch, context injection, and session updates.
-- `provider.rs` — blocking HTTPS client (`ureq`) for DeepSeek, Codex, and OpenAI-compatible APIs, retries/backoff, response validation, and live model discovery.
+- `provider.rs` — blocking HTTPS client (`ureq`) for DeepSeek, Codex, and OpenAI-compatible APIs, retries/backoff, response validation, and sorting errors (bad key, no credit, rate limit, down).
+- `providers.rs` — the table of services known by name: address, key file and variable, usual model, request format, thinking levels, and their lists of models.
+- `wires.rs` — asks those services, each in its own format: chat completions with their differences, or OpenAI's Responses API (OpenAI, xAI). What a service needs to see again within a turn (signed or encrypted thinking) travels on the in-memory message as `_carry` and is never stored. A request refused over a thinking setting goes out again without it.
+- `claude.rs` — Anthropic's Messages API.
 - `stream.rs` — live replies for the Android app: server-sent events from every provider, read on a helper thread so a stop is immediate.
 - `codex_auth.rs` — ChatGPT/Codex OAuth device-code login, token refresh, `~/.codex/auth.json` import, status summary, and logout.
 - `config.rs` — `Settings` struct, strict TOML parsing, `local` profile overrides, XDG directory resolution, Chelys→Chelus migration, and `load_env_file()`.
@@ -101,7 +104,7 @@ Both Rust Chelus and Chelus Legacy use these XDG locations:
 
 | Path | Override env | Contents |
 | --- | --- | --- |
-| `~/.config/chelus/` | `CHELUS_CONFIG_DIR` | `config.toml`, `env`, `persona.md`, `persona-local.md`, `deepseek.key`, `brave.key`, `codex-auth*.json`, `telegram.token`, `telegram_user_id`, `telegram_guests` |
+| `~/.config/chelus/` | `CHELUS_CONFIG_DIR` | `config.toml`, `env`, `persona.md`, `persona-local.md`, `deepseek.key` and one key file for each other provider, `brave.key`, `codex-auth*.json`, `telegram.token`, `telegram_user_id`, `telegram_guests` |
 | `~/.local/share/chelus/` | `CHELUS_DATA_DIR` | SQLite DB (history/grants/cron/FTS5), `MEMORY.md`, `USER.md`, `skills/`, `notes/` (default vault), `scripts/`, `jobs/`, `telegram.log` |
 | `~/.cache/chelus/` | `CHELUS_CACHE_DIR` | `spill/` temporary outputs, `notes.sqlite3` search index cache (safe to delete) |
 

@@ -158,7 +158,9 @@ echo key > {ROOT}/cfg/deepseek.key""")
     must(sizes["free"] > 0 and sizes["total"] > sizes["free"], "free space is known")
     # A real address over TLS: Android's own name lookup, and Chelus's certificates.
     got = c.ask("key.check", provider="openai", key="not-a-real-key", base_url="https://api.github.com/zen")
-    must(got == {"ok": True, "checked": False, "models": []}, f"a real https address answers: {got}")
+    must(got == {"ok": True, "checked": False, "models": [], "list": []}, f"a real https address answers: {got}")
+    names = [p["id"] for p in c.ask("provider.list")["providers"]]
+    must(names[0] == "openrouter" and "anthropic" in names, f"the providers are listed: {names}")
     c.p.stdin.close()
     must(c.p.wait(timeout=20) == 0, "it ends by itself when the app goes away")
     must(not adb("shell", f"pgrep -f '{RUNNING}'", check=False), "and leaves nothing running")

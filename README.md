@@ -24,7 +24,7 @@ The project adapts ideas from [Hermes Agent](https://github.com/NousResearch/her
 ## Requirements
 
 - **OS:** Linux or Android/Termux (Unix-like targets). Native Windows support and automated cross-platform release binaries are on the [roadmap](docs/ROADMAP.md).
-- **Model access:** a ChatGPT/Codex account (`chelus login`), a DeepSeek API key, or any OpenAI-compatible API endpoint. The experimental [local profile](docs/LOCAL.md) needs no key, only a local `llama-server` and model file.
+- **Model access:** an API key from OpenRouter, Anthropic (Claude), OpenAI, Google Gemini, xAI, DeepSeek, Mistral, Groq, Moonshot (Kimi) or Z.ai (GLM), picked by name in `chelus setup`; a ChatGPT/Codex account (`chelus login`); or any other OpenAI-compatible API endpoint. The experimental [local profile](docs/LOCAL.md) needs no key, only a local `llama-server` and model file.
 - **Building from source:** Rust toolchain (`cargo` / `rustc`, edition 2021) and a C compiler for bundled SQLite (`install.sh` installs missing prerequisites on Termux and Debian/Ubuntu).
 - **Optional:** Termux `termux-api` + Termux:API app for `battery_status`; a Brave Search API key for reliable `web_search`.
 
@@ -151,7 +151,7 @@ External integrations (email APIs like AgentMail, cloud storage like MEGA, Verce
 Settings live in `~/.config/chelus/config.toml` and can be managed safely with `chelus config set KEY VALUE` (validated against `load_settings()` with automatic rollback on invalid values).
 
 ```toml
-provider = "deepseek"        # "deepseek", "codex", or "openai"
+provider = "deepseek"        # see "Providers" below
 model = "deepseek-flash"
 thinking = false
 reasoning_effort = "high"    # low, high, or max
@@ -165,6 +165,29 @@ web = true
 notes = true
 notes_dir = ""               # defaults to ~/.local/share/chelus/notes
 ```
+
+### Providers
+
+`chelus setup provider` asks for the key and lets you pick from the provider's own list of models; `chelus model` changes the model later. Each provider keeps its key in a file of its own in `~/.config/chelus/`, so you can switch without typing it again. By hand, `provider` alone is enough unless the table says otherwise: the address, key and usual model follow from it.
+
+| `provider` | Service | Key file | Or this variable |
+| --- | --- | --- | --- |
+| `openrouter` | OpenRouter: hundreds of models with one key | `openrouter.key` | `OPENROUTER_API_KEY` |
+| `anthropic` | Anthropic: Claude | `anthropic.key` | `ANTHROPIC_API_KEY` |
+| `openai` | OpenAI, with `base_url = "https://api.openai.com/v1"` | `openai.key` | `OPENAI_API_KEY` |
+| `gemini` | Google Gemini | `gemini.key` | `GEMINI_API_KEY` |
+| `xai` | xAI: Grok | `xai.key` | `XAI_API_KEY` |
+| `deepseek` | DeepSeek | `deepseek.key` | `DEEPSEEK_API_KEY` |
+| `mistral` | Mistral | `mistral.key` | `MISTRAL_API_KEY` |
+| `groq` | Groq | `groq.key` | `GROQ_API_KEY` |
+| `moonshot` | Moonshot AI: Kimi | `moonshot.key` | `MOONSHOT_API_KEY` |
+| `zai` | Z.ai: GLM | `zai.key` | `ZAI_API_KEY` |
+| `codex` | ChatGPT sign-in | | |
+| `custom` | Any other OpenAI-compatible API, with its `base_url` and `model` | `custom.key` | |
+
+`provider = "openai"` with another service's `base_url`, `api_key_env` and `api_key_file` still works, as before there were names for them.
+
+`thinking` and `reasoning_effort` work with all of the named ones. A model that lacks a level gets the nearest one it has, and one that can't stop thinking gets its lowest.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full on-disk directory layout (`~/.config/chelus/`, `~/.local/share/chelus/`, `~/.cache/chelus/`), environment variable overrides (`CHELUS_CONFIG_DIR`, `CHELUS_DATA_DIR`, `CHELUS_CACHE_DIR`), and security boundaries.
 

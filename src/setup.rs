@@ -6,6 +6,8 @@ use std::time::Duration;
 use crate::codex_auth::{self, CodexModel, CodexTokens};
 use crate::config::{load_settings, ConfigError, Settings, VERSION};
 use crate::fs_util::atomic_write_str;
+use crate::provider::ErrorKind;
+use crate::providers::{self, Model, Provider, CUSTOM, CUSTOM_KEY_FILE};
 use crate::term::{self, Spinner};
 
 struct EchoGuard {
@@ -87,12 +89,7 @@ pub fn print_banner(tty: bool, title: &str, subtitle: Option<&str>) {
 pub fn print_ready_summary(s: &Settings, extra_hint: Option<&str>) {
     let tty = term::stdout_is_tty();
     let check = if term::color_on(tty) { "✓" } else { "OK" };
-    let provider_label = match s.provider.as_str() {
-        "codex" | "openai-codex" => "ChatGPT (Codex OAuth)",
-        "deepseek" => "DeepSeek API",
-        _ if s.is_local() => "Local server",
-        _ => "OpenAI-compatible API",
-    };
+    let provider_label = providers::label(s);
     let reasoning_label = if s.thinking {
         s.reasoning_effort.as_str()
     } else {
@@ -228,9 +225,10 @@ fn pick_effort_from_list(
     cols: usize,
     efforts: &[(String, String)],
     default_effort: &str,
+    can_be_off: bool,
 ) -> Result<(bool, String), ConfigError> {
     println!("\n{}", term::paint(tty, "Reasoning effort:", &["bold"]));
-    let mut default_idx = 1usize;
+    let mut default_idx = if can_be_off && default_effort == "off" { efforts.len() + 1 } else { 1 };
     for (i, (eff, desc)) in efforts.iter().enumerate() {
         let idx = i + 1;
         let is_def = eff == default_effort;
@@ -256,19 +254,23 @@ fn pick_effort_from_list(
         }
     }
     let off_idx = efforts.len() + 1;
-    println!(
-        "  {}) {}",
-        term::paint(tty, &off_idx.to_string(), &["cyan"]),
-        term::paint(tty, "off", &["bold"])
-    );
-    println!(
-        "{}",
-        term::paint(tty, "     Disable reasoning tokens for fastest replies", &["dim"])
-    );
+    if can_be_off {
+        println!(
+            "  {}) {}",
+            term::paint(tty, &off_idx.to_string(), &["cyan"]),
+            term::paint(tty, "off", &["bold"])
+        );
+        println!(
+            "{}",
+            term::paint(tty, "     Disable reasoning tokens for fastest replies", &["dim"])
+        );
+    }
     println!();
-    let choice = prompt_choice(tty, "Choose reasoning", off_idx, default_idx)?;
+    let count = if can_be_off { off_idx } else { efforts.len() };
+    let choice = prompt_choice(tty, "Choose reasoning", count, default_idx)?;
     if choice == off_idx {
-        Ok((false, default_effort.to_string()))
+        let keep = if default_effort == "off" { "medium" } else { default_effort };
+        Ok((false, keep.to_string()))
     } else {
         Ok((true, efforts[choice - 1].0.clone()))
     }
@@ -463,59 +465,285 @@ pub fn pick_codex_model_and_effort(
     let (thinking, effort) = if let Some(pe) = preset_effort {
         validate_effort_word(pe)?
     } else {
-        pick_effort_from_list(tty, cols, &chosen_efforts, &chosen_default_effort)?
+        pick_effort_from_list(tty, cols, &chosen_efforts, &chosen_default_effort, true)?
     };
 
     Ok((chosen_slug, thinking, effort))
 }
 
-fn pick_deepseek_model_and_effort(s: &Settings) -> Result<(String, bool, String), ConfigError> {
-    let tty = term::stdout_is_tty();
-    let cols = term::columns(tty);
-    println!("{}", term::paint(tty, "Choose a DeepSeek model:", &["bold"]));
-    let options = [
-        ("deepseek-flash", "Default fast model"),
-        ("deepseek-chat", "Standard everyday model"),
-        ("deepseek-reasoner", "Deep thinking / reasoning model"),
-    ];
-    let mut def = 1usize;
-    for (i, (slug, desc)) in options.iter().enumerate() {
-        if s.provider == "deepseek" && s.model == *slug {
-            def = i + 1;
-        }
-        println!(
-            "  {}) {}",
-            term::paint(tty, &(i + 1).to_string(), &["cyan"]),
-            term::paint(tty, slug, &["bold"])
-        );
-        println!("     {}", term::paint(tty, desc, &["dim"]));
+fn say(tty: bool, text: &str, style: &[&str]) {
+    println!("{}", term::paint(tty, text, style));
+}
+
+fn warn(text: &str) {
+    eprintln!("{}", term::paint(term::stderr_is_tty(), &format!("  {text}"), &["yellow"]));
+}
+
+fn text(v: &str) -> toml::Value {
+    toml::Value::String(v.to_string())
+}
+
+/// Where a service's key can be had now: the variable that holds it, or its file.
+pub(crate) enum KeyPlace {
+    File,
+    Env,
+}
+
+pub(crate) fn key_place(s: &Settings, p: &Provider) -> Option<KeyPlace> {
+    // Setup used to keep the key of any other service in openai.key; that one isn't OpenAI's.
+    let anothers = s.api_key_file == p.key_file && providers::of(s).is_none_or(|now| now.id != p.id);
+    if !anothers && fs::read_to_string(s.config_dir.join(p.key_file)).is_ok_and(|t| !t.trim().is_empty()) {
+        return Some(KeyPlace::File);
     }
-    println!(
-        "  {}) {}",
-        term::paint(tty, "4", &["cyan"]),
-        term::paint(tty, "Enter a custom model name", &["dim"])
-    );
-    println!();
-    let c = prompt_choice(tty, "Choose model", 4, def)?;
-    let model = match c {
-        1 => "deepseek-flash".to_string(),
-        2 => "deepseek-chat".to_string(),
-        3 => "deepseek-reasoner".to_string(),
-        _ => loop {
-            let m = prompt_line(tty, "Model name", None)?;
-            if !m.is_empty() {
-                break m;
+    std::env::var(p.key_env).is_ok_and(|v| !v.trim().is_empty()).then_some(KeyPlace::Env)
+}
+
+/// The config lines that point Chelus at a service. A key someone typed wins over one that an old
+/// environment variable holds, so the variable is only named when there is no file.
+pub(crate) fn service_lines(s: &Settings, p: &Provider) -> Vec<(&'static str, toml::Value)> {
+    let env = if matches!(key_place(s, p), Some(KeyPlace::File)) { "" } else { p.key_env };
+    vec![
+        ("provider", text(p.id)),
+        ("base_url", text(p.base_url)),
+        ("api_key_env", text(env)),
+        ("api_key_file", text(p.key_file)),
+    ]
+}
+
+fn level_note(level: &str) -> &'static str {
+    match level {
+        "low" => "Light and quick",
+        "medium" => "Balanced, for everyday tasks",
+        "high" => "Deeper, for harder problems",
+        "xhigh" => "Deeper still, slower",
+        "max" => "As deep as it goes",
+        _ => "",
+    }
+}
+
+/// Asks how hard the model should think. Nothing is asked when it has no such setting.
+fn pick_level(tty: bool, levels: &[String], now: Option<&str>) -> Result<(bool, String), ConfigError> {
+    let has = |l: &str| levels.iter().any(|x| x == l);
+    let on: Vec<(String, String)> =
+        levels.iter().filter(|l| *l != "off").map(|l| (l.clone(), level_note(l).to_string())).collect();
+    if on.is_empty() {
+        return Ok((false, "medium".to_string()));
+    }
+    let first = ["medium", "low"].into_iter().find(|l| has(l)).unwrap_or("off");
+    let default = now.filter(|l| has(l)).unwrap_or(first);
+    pick_effort_from_list(tty, term::columns(tty), &on, default, has("off"))
+}
+
+const SHOWN: usize = 12;
+
+/// A model from the service's own list: by number, by part of its name, or typed in full.
+fn pick_from_models(
+    tty: bool,
+    models: &[Model],
+    default: Option<&str>,
+    typed: impl Fn(&str) -> Model,
+) -> Result<Model, ConfigError> {
+    let known = |id: &str| models.iter().find(|m| m.id == id).cloned();
+    let mut shown: Vec<&Model> = models.iter().take(SHOWN).collect();
+    let mut total = models.len();
+    loop {
+        if !shown.is_empty() {
+            println!();
+            say(tty, "Choose a model:", &["bold"]);
+        }
+        for (i, m) in shown.iter().enumerate() {
+            let id = if m.name == m.id { String::new() } else { format!(" ({})", m.id) };
+            println!(
+                "  {}) {}{}",
+                term::paint(tty, &(i + 1).to_string(), &["cyan"]),
+                term::paint(tty, &m.name, &["bold"]),
+                term::paint(tty, &id, &["dim"])
+            );
+        }
+        if total > shown.len() {
+            say(tty, &format!("  ... and {} more. Type part of a name to search them.", total - shown.len()), &["dim"]);
+        }
+        println!();
+        let label = if shown.is_empty() { "Model name" } else { "Number, part of a name, or full model name" };
+        let ans = loop {
+            let a = prompt_line(tty, label, default)?;
+            if !a.is_empty() {
+                break a;
             }
-        },
+            warn("Please enter a model.");
+        };
+        if let Some(m) = ans.parse::<usize>().ok().and_then(|n| shown.get(n.wrapping_sub(1))) {
+            return Ok((*m).clone());
+        }
+        if let Some(m) = known(&ans) {
+            return Ok(m);
+        }
+        if default == Some(ans.as_str()) || models.is_empty() {
+            return Ok(typed(&ans));
+        }
+        let low = ans.to_ascii_lowercase();
+        let hits: Vec<&Model> = models
+            .iter()
+            .filter(|m| m.id.to_ascii_lowercase().contains(&low) || m.name.to_ascii_lowercase().contains(&low))
+            .collect();
+        match hits.as_slice() {
+            [] => {
+                let yes = prompt_line(tty, &format!("'{ans}' isn't in the list. Use it anyway? (y/n)"), Some("n"))?;
+                if yes.to_ascii_lowercase().starts_with('y') {
+                    return Ok(typed(&ans));
+                }
+            }
+            [one] => {
+                println!("  {}", term::paint(tty, &one.id, &["cyan"]));
+                return Ok((*one).clone());
+            }
+            _ => {
+                total = hits.len();
+                shown = hits.into_iter().take(SHOWN).collect();
+            }
+        }
+    }
+}
+
+fn list_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(20))
+        .build()
+}
+
+/// The service's models, once it has accepted the key. Err: it turned the key down.
+fn fetch_models(p: Option<&Provider>, base: &str, key: &str) -> Result<Vec<Model>, String> {
+    let http = list_agent();
+    let spin = Spinner::new();
+    spin.start("Fetching available models...");
+    let got = providers::fetch_models(&http, p, base, key).and_then(|list| {
+        // Only OpenRouter shows its list to anyone, so only there the key has to be asked about.
+        if p.is_some_and(|p| p.id == "openrouter") {
+            providers::key_works(&http, p, base, key)?;
+        }
+        Ok(list)
+    });
+    spin.stop();
+    match got {
+        Ok(Some(list)) if !list.is_empty() => Ok(list),
+        Ok(_) => Ok(p.map(providers::usual_models).unwrap_or_default()),
+        Err(e) if e.kind == ErrorKind::KeyRejected => Err(crate::compaction::redact(&e.message, true)),
+        Err(e) => {
+            warn(&format!("(could not fetch the list of models: {})", crate::compaction::redact(&e.message, true)));
+            Ok(p.map(providers::usual_models).unwrap_or_default())
+        }
+    }
+}
+
+/// Model and thinking level for the service in the settings, or for one that is being set up.
+fn pick_model_and_level(
+    s: &Settings,
+    p: Option<&'static Provider>,
+    models: &[Model],
+) -> Result<Vec<(&'static str, toml::Value)>, ConfigError> {
+    let tty = term::stdout_is_tty();
+    let configured = s.config_dir.join("config.toml").exists();
+    let same = configured && !s.is_codex() && !s.is_local() && providers::of(s).map(|x| x.id) == p.map(|x| x.id);
+    let current = Some(s.model.as_str()).filter(|m| same && !m.is_empty());
+    let first = match p {
+        Some(p) if p.id == "openrouter" || models.is_empty() || models.iter().any(|m| m.id == p.model) => Some(p.model),
+        _ => models.first().map(|m| m.id.as_str()),
     };
-    let ds_efforts = vec![
-        ("low".to_string(), "Light reasoning".to_string()),
-        ("high".to_string(), "Deep reasoning".to_string()),
-        ("max".to_string(), "Maximum reasoning".to_string()),
+    let m = pick_from_models(tty, models, current.or(first), |id| Model::named(p, id))?;
+    let now = if s.thinking { s.reasoning_effort.as_str() } else { "off" };
+    let (thinking, level) = pick_level(tty, &m.levels, Some(now).filter(|_| same))?;
+    Ok(vec![
+        ("model", text(&m.id)),
+        ("thinking", toml::Value::Boolean(thinking)),
+        ("reasoning_effort", text(&level)),
+    ])
+}
+
+fn prompt_key(tty: bool, label: &str, can_keep: bool) -> Result<Option<String>, ConfigError> {
+    loop {
+        let k = prompt_secret(tty, label)?;
+        if k.is_empty() && can_keep {
+            return Ok(None);
+        }
+        if k.is_empty() {
+            warn("API key cannot be empty.");
+        } else if k.chars().any(|c| c.is_whitespace() || c.is_control() || !c.is_ascii()) {
+            warn("That doesn't look like a key: it has spaces or odd characters in it.");
+        } else {
+            return Ok(Some(k));
+        }
+    }
+}
+
+fn set_up_service(s: &Settings, tty: bool, p: &'static Provider) -> Result<(), ConfigError> {
+    println!();
+    say(tty, &format!("Get a key at {}", p.key_url), &["dim"]);
+    let mut place = key_place(s, p);
+    let models = loop {
+        let label = match place {
+            Some(KeyPlace::File) => format!("{} API key (Enter keeps the saved one)", p.name),
+            Some(KeyPlace::Env) => format!("{} API key (Enter uses ${})", p.name, p.key_env),
+            None => format!("{} API key", p.name),
+        };
+        let typed = prompt_key(tty, &label, place.is_some())?;
+        let key = match (&typed, &place) {
+            (Some(k), _) => k.clone(),
+            (None, Some(KeyPlace::Env)) => std::env::var(p.key_env).unwrap_or_default().trim().to_string(),
+            (None, _) => fs::read_to_string(s.config_dir.join(p.key_file)).unwrap_or_default().trim().to_string(),
+        };
+        match fetch_models(Some(p), p.base_url, &key) {
+            Ok(models) => {
+                if let Some(k) = &typed {
+                    save_key_file(s, p.key_file, k)?;
+                }
+                break models;
+            }
+            Err(e) => {
+                warn(&format!("{} turned that key down: {e}", p.name));
+                place = None;
+            }
+        }
+    };
+    let mut lines = service_lines(s, p);
+    lines.extend(pick_model_and_level(s, Some(p), &models)?);
+    write_config_updates(s, &lines, &["profile"])
+}
+
+fn set_up_custom(s: &Settings, tty: bool) -> Result<(), ConfigError> {
+    let base = loop {
+        let cand = prompt_line(tty, "Base URL (e.g. https://api.example.com/v1)", None)?;
+        if let Ok(parsed) = url::Url::parse(&cand) {
+            if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
+                break cand.trim_end_matches('/').to_string();
+            }
+        }
+        warn("Please enter a valid http:// or https:// URL.");
+    };
+    if let Some(p) = providers::by_address(&base) {
+        println!("That's {}.", p.name);
+        return set_up_service(s, tty, p);
+    }
+    let (key, models) = loop {
+        let Some(key) = prompt_key(tty, "API key", false)? else {
+            continue;
+        };
+        match fetch_models(None, &base, &key) {
+            Ok(models) => break (key, models),
+            Err(e) => warn(&format!("The service turned that key down: {e}")),
+        }
+    };
+    save_key_file(s, CUSTOM_KEY_FILE, &key)?;
+    let m = pick_from_models(tty, &models, None, |id| Model::named(None, id))?;
+    let lines = [
+        ("provider", text(CUSTOM)),
+        ("base_url", text(&base)),
+        ("api_key_env", text("")),
+        ("api_key_file", text(CUSTOM_KEY_FILE)),
+        ("model", text(&m.id)),
+        ("thinking", toml::Value::Boolean(false)),
     ];
-    let default_eff = if model == "deepseek-reasoner" { "high" } else { "low" };
-    let (thinking, effort) = pick_effort_from_list(tty, cols, &ds_efforts, default_eff)?;
-    Ok((model, thinking, effort))
+    write_config_updates(s, &lines, &["profile"])
 }
 
 pub fn pick_model_interactive(s: &Settings) -> Result<Settings, ConfigError> {
@@ -537,17 +765,15 @@ pub fn pick_model_interactive(s: &Settings) -> Result<Settings, ConfigError> {
             ],
             &[],
         )?;
-    } else if s.provider == "deepseek" {
-        let (model, thinking, effort) = pick_deepseek_model_and_effort(s)?;
-        write_config_updates(
-            s,
-            &[
-                ("model", toml::Value::String(model)),
-                ("thinking", toml::Value::Boolean(thinking)),
-                ("reasoning_effort", toml::Value::String(effort)),
-            ],
-            &[],
-        )?;
+    } else if let Some(p) = providers::of(s) {
+        let key = crate::config::load_api_key(s)?;
+        let models = fetch_models(Some(p), &s.base_url, &key).map_err(ConfigError)?;
+        write_config_updates(s, &pick_model_and_level(s, Some(p), &models)?, &[])?;
+    } else if !s.is_local() {
+        let key = crate::config::load_api_key(s)?;
+        let models = fetch_models(None, &s.base_url, &key).map_err(ConfigError)?;
+        let m = pick_from_models(tty, &models, Some(&s.model), |id| Model::named(None, id))?;
+        write_config_updates(s, &[("model", text(&m.id))], &[])?;
     } else {
         let model = prompt_line(tty, "Model name", Some(&s.model))?;
         let ans = prompt_line(tty, "Enable thinking/reasoning? (y/n)", Some(if s.thinking { "y" } else { "n" }))?;
@@ -576,7 +802,7 @@ pub fn pick_reasoning_interactive(s: &Settings) -> Result<Settings, ConfigError>
         } else {
             "medium"
         };
-        let (thinking, effort) = pick_effort_from_list(tty, cols, &efforts, default_eff)?;
+        let (thinking, effort) = pick_effort_from_list(tty, cols, &efforts, default_eff, true)?;
         write_config_updates(
             s,
             &[
@@ -585,24 +811,17 @@ pub fn pick_reasoning_interactive(s: &Settings) -> Result<Settings, ConfigError>
             ],
             &[],
         )?;
-    } else if s.provider == "deepseek" {
-        let ds_efforts = vec![
-            ("low".to_string(), "Light reasoning".to_string()),
-            ("high".to_string(), "Deep reasoning".to_string()),
-            ("max".to_string(), "Maximum reasoning".to_string()),
-        ];
-        let default_eff = if s.thinking {
-            s.reasoning_effort.as_str()
-        } else {
-            "high"
-        };
-        let (thinking, effort) = pick_effort_from_list(tty, cols, &ds_efforts, default_eff)?;
+    } else if let Some(p) = providers::of(s) {
+        let levels = Model::named(Some(p), &s.model).levels;
+        if levels.iter().all(|l| l == "off") {
+            println!("{} has no reasoning setting.", s.model);
+            return Ok(s.clone());
+        }
+        let now = if s.thinking { s.reasoning_effort.as_str() } else { "off" };
+        let (thinking, effort) = pick_level(tty, &levels, Some(now))?;
         write_config_updates(
             s,
-            &[
-                ("thinking", toml::Value::Boolean(thinking)),
-                ("reasoning_effort", toml::Value::String(effort)),
-            ],
+            &[("thinking", toml::Value::Boolean(thinking)), ("reasoning_effort", text(&effort))],
             &[],
         )?;
     } else {
@@ -670,48 +889,36 @@ pub fn run_wizard(s: &Settings) -> Result<Settings, ConfigError> {
         Some("Pick a provider, sign in, and choose a model."),
     );
 
-    println!("{}", term::paint(tty, "How do you want to connect?", &["bold"]));
-    println!(
-        "  {}) {}",
-        term::paint(tty, "1", &["cyan"]),
-        term::paint(tty, "Sign in with ChatGPT", &["bold"])
-    );
-    println!(
-        "     {}",
-        term::paint(tty, "Use your Plus/Pro allowance (no API key)", &["dim"])
-    );
-    println!(
-        "  {}) {}",
-        term::paint(tty, "2", &["cyan"]),
-        term::paint(tty, "DeepSeek API key", &["bold"])
-    );
-    println!(
-        "     {}",
-        term::paint(tty, "Pay-as-you-go key from platform.deepseek.com", &["dim"])
-    );
-    println!(
-        "  {}) {}",
-        term::paint(tty, "3", &["cyan"]),
-        term::paint(tty, "OpenAI / OpenAI-compatible API key", &["bold"])
-    );
-    println!(
-        "     {}",
-        term::paint(tty, "OpenAI, OpenRouter, or custom endpoint", &["dim"])
-    );
-    println!(
-        "  {}) {}",
-        term::paint(tty, "4", &["cyan"]),
-        term::paint(tty, "Local model server", &["bold"])
-    );
-    println!(
-        "     {}",
-        term::paint(tty, "llama-server, Ollama, or LM Studio", &["dim"])
-    );
+    say(tty, "How do you want to connect?", &["bold"]);
+    let others = [
+        ("Sign in with ChatGPT", "Use your Plus/Pro allowance (no API key)"),
+        ("Another OpenAI-compatible service", "Any address, with its own API key"),
+        ("Local model server", "llama-server, Ollama, or LM Studio"),
+    ];
+    let all = providers::PROVIDERS.iter().map(|p| (p.name, p.note)).chain(others);
+    for (i, (name, note)) in all.enumerate() {
+        println!(
+            "  {}) {} {}",
+            term::paint(tty, &(i + 1).to_string(), &["cyan"]),
+            term::paint(tty, name, &["bold"]),
+            term::paint(tty, &format!("- {note}"), &["dim"])
+        );
+    }
     println!();
 
-    let choice = prompt_choice(tty, "Choose option", 4, 1)?;
-    match choice {
-        1 => {
+    let known = providers::PROVIDERS.len();
+    let configured = s.config_dir.join("config.toml").exists();
+    let now = match providers::of(s) {
+        _ if s.is_codex() => known + 1,
+        _ if s.is_local() => known + 3,
+        Some(p) if configured => providers::PROVIDERS.iter().position(|x| x.id == p.id).unwrap_or(0) + 1,
+        None if configured => known + 2,
+        _ => 1,
+    };
+    let choice = prompt_choice(tty, "Choose option", known + others.len(), now)?;
+    match choice.checked_sub(known) {
+        None | Some(0) => set_up_service(s, tty, &providers::PROVIDERS[choice - 1])?,
+        Some(1) => {
             let tokens = ensure_codex_tokens(s, tty)?;
             let check = if term::color_on(tty) { "✓" } else { "OK" };
             println!(
@@ -747,95 +954,7 @@ pub fn run_wizard(s: &Settings) -> Result<Settings, ConfigError> {
                 &["profile"],
             )?;
         }
-        2 => {
-            let key = loop {
-                let k = prompt_secret(tty, "DeepSeek API key")?;
-                if !k.is_empty() {
-                    break k;
-                }
-                eprintln!("  API key cannot be empty.");
-            };
-            save_key_file(s, "deepseek.key", &key)?;
-            let (model, thinking, effort) = pick_deepseek_model_and_effort(s)?;
-            write_config_updates(
-                s,
-                &[
-                    ("provider", toml::Value::String("deepseek".to_string())),
-                    ("base_url", toml::Value::String("https://api.deepseek.com".to_string())),
-                    ("api_key_env", toml::Value::String("DEEPSEEK_API_KEY".to_string())),
-                    ("api_key_file", toml::Value::String("deepseek.key".to_string())),
-                    ("model", toml::Value::String(model)),
-                    ("thinking", toml::Value::Boolean(thinking)),
-                    ("reasoning_effort", toml::Value::String(effort)),
-                ],
-                &["profile"],
-            )?;
-        }
-        3 => {
-            println!("\n{}", term::paint(tty, "Choose endpoint:", &["bold"]));
-            println!("  {}) OpenAI (https://api.openai.com/v1)", term::paint(tty, "1", &["cyan"]));
-            println!("  {}) OpenRouter (https://openrouter.ai/api/v1)", term::paint(tty, "2", &["cyan"]));
-            println!("  {}) Custom URL", term::paint(tty, "3", &["cyan"]));
-            println!();
-            let ep = prompt_choice(tty, "Choose endpoint", 3, 1)?;
-            let (base_url, env_name, key_file, default_model) = match ep {
-                1 => (
-                    "https://api.openai.com/v1".to_string(),
-                    "OPENAI_API_KEY",
-                    "openai.key",
-                    "gpt-4.1",
-                ),
-                2 => (
-                    "https://openrouter.ai/api/v1".to_string(),
-                    "OPENROUTER_API_KEY",
-                    "openrouter.key",
-                    "openai/gpt-4.1-mini",
-                ),
-                _ => {
-                    let u = loop {
-                        let cand = prompt_line(tty, "Base URL (e.g. https://api.example.com/v1)", None)?;
-                        if let Ok(parsed) = url::Url::parse(&cand) {
-                            if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
-                                break cand;
-                            }
-                        }
-                        eprintln!("  Please enter a valid http:// or https:// URL.");
-                    };
-                    (u, "OPENAI_API_KEY", "openai.key", "")
-                }
-            };
-            let key = loop {
-                let k = prompt_secret(tty, "API key")?;
-                if !k.is_empty() {
-                    break k;
-                }
-                eprintln!("  API key cannot be empty.");
-            };
-            save_key_file(s, key_file, &key)?;
-            let def_opt = if default_model.is_empty() {
-                None
-            } else {
-                Some(default_model)
-            };
-            let model = loop {
-                let m = prompt_line(tty, "Model name", def_opt)?;
-                if !m.is_empty() {
-                    break m;
-                }
-            };
-            write_config_updates(
-                s,
-                &[
-                    ("provider", toml::Value::String("openai".to_string())),
-                    ("base_url", toml::Value::String(base_url)),
-                    ("api_key_env", toml::Value::String(env_name.to_string())),
-                    ("api_key_file", toml::Value::String(key_file.to_string())),
-                    ("model", toml::Value::String(model)),
-                    ("thinking", toml::Value::Boolean(false)),
-                ],
-                &["profile"],
-            )?;
-        }
+        Some(2) => set_up_custom(s, tty)?,
         _ => {
             let base_url = prompt_line(tty, "Local server URL", Some("http://127.0.0.1:8081/v1"))?;
             let model = prompt_line(tty, "Model name", Some("local"))?;

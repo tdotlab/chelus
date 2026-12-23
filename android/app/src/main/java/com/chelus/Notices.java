@@ -7,12 +7,10 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.service.notification.StatusBarNotification;
 
 import com.chelus.link.Chelus;
 import com.chelus.link.Conversation;
-
-import java.util.HashSet;
-import java.util.Set;
 
 /**
  * What Chelus tells the person while they are doing something else: it needs an OK, it has answered,
@@ -29,8 +27,6 @@ final class Notices implements Chelus.Bell {
 
     private final Context c;
     private final NotificationManager all;
-    /** Answers on show, by conversation. */
-    private final Set<Long> answers = new HashSet<>();
 
     Notices(Context c) {
         this.c = c;
@@ -69,7 +65,6 @@ final class Notices implements Chelus.Bell {
 
     @Override
     public void ended(long session, String words, boolean failed) {
-        answers.add(session);
         all.notify(ANSWER + session, 0, start(ANSWERS, failed ? "Chelus couldn't finish" : "Chelus answered", words,
                 "Chelus answered", open("session", session)).build());
     }
@@ -83,8 +78,8 @@ final class Notices implements Chelus.Bell {
     /** Questions stay until they're settled, and jobs until they're read: neither may be on screen. */
     @Override
     public void back() {
-        for (long session : answers) all.cancel(ANSWER + session, 0);
-        answers.clear();
+        for (StatusBarNotification n : all.getActiveNotifications())
+            if (n.getTag() != null && n.getTag().startsWith(ANSWER)) all.cancel(n.getTag(), n.getId());
     }
 
     private Notification.Builder start(String kind, String title, String words, String locked, PendingIntent open) {

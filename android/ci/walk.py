@@ -340,6 +340,7 @@ def away():
     shade()
     tap("Deny")
     until("the answer", lambda: told("Left it alone."), 40)
+    time.sleep(2)  # the shade is still moving
     shot("answered-away")
     tap("Left it alone.")
     see("You denied one command", 30)
@@ -360,7 +361,10 @@ def away():
     time.sleep(3)
     adb("shell", "am", "kill", PKG)
     until("the end of the app", lambda: not adb("shell", "pidof", PKG, check=False).strip(), 20)
-    if f"{PKG}/.Wake" not in adb("shell", "dumpsys", "alarm"):
+    # Android names an alarm after what it sends.
+    alarms = adb("shell", "dumpsys", "alarm")
+    if f"{PKG}.DUE" not in alarms:
+        print("\n".join(line for line in alarms.splitlines() if PKG in line))
         raise SystemExit("no alarm is set for the job")
     adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
     adb("shell", "dumpsys", "battery", "unplug")

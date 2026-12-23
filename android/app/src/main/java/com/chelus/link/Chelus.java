@@ -20,7 +20,7 @@ import java.util.Set;
  * date. Lives as long as the app process, so turning the phone or leaving the screen loses nothing.
  * Main thread only; {@link Later} brings what the link says over to it.
  */
-public final class Chelus implements Link.Ear {
+public final class Chelus {
 
     public interface Watcher {
         /** Something about the open conversation or its state changed. */
@@ -39,10 +39,41 @@ public final class Chelus implements Link.Ear {
         void finished(String step, String how);
     }
 
-    private interface Answer {
+    public interface Answer {
         /** Exactly one of the two is null. */
         void got(JSONObject result, Conversation.Problem problem);
     }
+
+    /** Which model does the thinking. */
+    public static final class Model {
+        public final String provider, name, reasoning;
+        /** False until there is a key or a sign-in for it. */
+        public final boolean ready;
+        /** Why it isn't ready, or null. */
+        public final Conversation.Problem problem;
+
+        Model(JSONObject o) {
+            provider = text(o, "provider");
+            name = text(o, "model");
+            reasoning = text(o, "reasoning");
+            problem = o.has("problem") ? Conversation.Problem.from(o.optJSONObject("problem")) : null;
+            ready = o.optBoolean("ready", true);
+        }
+    }
+
+    /** How the sign-in that was started ended: "done", or the problem. */
+    public interface SignIn {
+        void ended(String state, Conversation.Problem problem);
+    }
+
+    /** A message that is waiting for Chelus to be there. */
+    private static final class Held {
+        String words, screen;
+        List<String> files;
+    }
+
+    /** Dying again this soon after a start means it won't get better by itself. */
+    private static final long SOON_S = 20;
 
     public static final class Row {
         public long id;
@@ -90,6 +121,15 @@ public final class Chelus implements Link.Ear {
     private String folder;
     private Watcher watcher;
     private Commands commands;
+    private SignIn signIn;
+    private Runnable work;
+    private final List<Held> held = new ArrayList<>();
+    /** What ended a turn halfway, to say so once the conversation is back. */
+    private Conversation.Problem cut;
+    /** Goes up with every start, so an answer or an ending from an earlier one is told apart. */
+    private int life;
+    private boolean started;
+    private long startedAt = -SOON_S;
 
     public Conversation open = new Conversation(0);
     public final boolean standIn;
@@ -97,6 +137,10 @@ public final class Chelus implements Link.Ear {
     public boolean connected;
     /** It was there and is gone, or never answered properly. Not connected and not lost is starting up. */
     public boolean lost;
+    /** Why it is lost, or null. */
+    public Conversation.Problem trouble;
+    /** Null until Chelus has said. The stand-in has none. */
+    public Model model;
 
     public Chelus(Link link, Later main, Clock clock, String home) {
         this.link = link;
@@ -108,37 +152,79 @@ public final class Chelus implements Link.Ear {
 
     public void watch(Watcher w) { watcher = w; }
 
+    /** Hears about every change, whether a screen is up or not. */
+    public void onWork(Runnable r) { work = r; }
+
     public void commands(Commands c) { commands = c; }
 
     /** Does nothing if another screen has taken over since. */
     public void unwatch(Watcher w) { if (watcher == w) watcher = null; }
 
     public void start() {
-        link.start(this);
+        started = true;
+        startedAt = seconds();
+        lost = false;
+        trouble = null;
+        int mine = ++life;
+        link.start(new Link.Ear() {
+            @Override public void line(String json) { main.after(0, () -> { if (mine == life) take(json); }); }
+
+            @Override public void closed(String why) { main.after(0, () -> { if (mine == life) ended(why); }); }
+        });
         request("hello", json("protocol", 1, "app", "0.1", "folder", folder), (r, p) -> {
-            if (r == null) { lost = true; open.cutOff(p); tell(); return; }
+            if (r == null) { gone(p, false); return; }
             connected = true;
             version = r.optString("chelus");
+            learn(r);
             JSONArray a = r.optJSONArray("approvals");
             for (int i = 0; a != null && i < a.length(); i++) {
                 Conversation.Ask ask = new Conversation.Ask(a.optJSONObject(i));
                 asks.put(ask.session, ask);
             }
-            openChat(r.optLong("session"));
+            JSONArray on = r.optJSONArray("running");
+            for (int i = 0; on != null && i < on.length(); i++) {
+                JSONObject o = on.optJSONObject(i);
+                if (o != null) busy.put(o.optLong("session"), o.optString("turn"));
+            }
+            // After a restart the person stays where they were.
+            openChat(open.id != 0 ? open.id : r.optLong("session"));
         });
+        tell();
+    }
+
+    /** False until the tools it needs are there. */
+    public boolean started() { return started; }
+
+    /** Starts Chelus if it isn't there. Nothing happens if it is, or if it is on its way. */
+    public void wake() { if (started && !connected && lost) start(); }
+
+    private static long seconds() { return System.nanoTime() / 1_000_000_000L; }
+
+    /** An answer that says which model is in use now. */
+    private void learn(JSONObject r) {
+        JSONObject m = r.optJSONObject("model");
+        if (m != null) model = new Model(m);
     }
 
     // ---- What the screens ask for
 
     public void openChat(long id) {
+        if (!connected) return;
         Conversation running = live.get(id);
         if (running != null && running.turn != null) { settle(running); return; }
-        request("chat.open", json("session", id), (r, p) -> {
-            if (r == null) { open.problem(p); tell(); return; }
+        request("chat.open", json("session", id, "limit", 100), (r, p) -> {
+            if (r == null) {
+                open.problem(p);
+                deliver();
+                tell();
+                return;
+            }
             Conversation c = new Conversation(id);
             c.load(r);
             c.ask = asks.get(id);
             c.turn = busy.get(id);
+            if (cut != null && c.ask == null && c.turn == null && id == open.id) c.problem(cut);
+            cut = null;
             settle(c);
         });
     }
@@ -147,10 +233,19 @@ public final class Chelus implements Link.Ear {
         if (open.turn == null) live.remove(open.id);
         open = c;
         live.put(c.id, c);
+        deliver();
         if (watcher != null) watcher.opened();
     }
 
+    /** Sends what the person said while Chelus wasn't there. */
+    private void deliver() {
+        List<Held> now = new ArrayList<>(held);
+        held.clear();
+        for (Held h : now) send(h.words, h.files, h.screen);
+    }
+
     public void newChat() {
+        if (!connected) { wake(); return; }
         request("chat.new", new JSONObject(), (r, p) -> {
             if (r == null) { open.problem(p); tell(); return; }
             openChat(r.optLong("session"));
@@ -191,11 +286,22 @@ public final class Chelus implements Link.Ear {
             for (int i = 0; i < files.size(); i++) text.append(i == 0 ? "" : "\n").append(files.get(i));
         }
         open.you(text.toString()).screen = screen == null ? "" : folder;
+        if (!connected) {
+            Held h = new Held();
+            h.words = words;
+            h.files = new ArrayList<>(files);
+            h.screen = screen;
+            held.add(h);
+            wake();
+            tell();
+            return;
+        }
         dispatch(open, text.toString(), files, screen);
     }
 
     /** Sends the last thing the person said again, without repeating it on screen. */
     public void retry() {
+        if (!connected) { wake(); return; }
         Conversation to = open;
         for (int i = to.items.size() - 1; i >= 0; i--) {
             Conversation.Item it = to.items.get(i);
@@ -284,28 +390,53 @@ public final class Chelus implements Link.Ear {
         request(method, json("name", name), (r, p) -> to.got(r == null ? null : text(r, "text"), p));
     }
 
+    // ---- The model
+
+    /** One of the setup requests. An answer that names the model in use is taken note of here. */
+    public void setUp(String method, JSONObject params, Answer to) {
+        if (!connected) { to.got(null, away()); return; }
+        request(method, params, (r, p) -> {
+            if (r != null) {
+                learn(r);
+                tell();
+            }
+            to.got(r, p);
+        });
+    }
+
+    /** Who hears how a sign-in ended. There is one at a time. */
+    public void onSignIn(SignIn s) { signIn = s; }
+
     private static Conversation.Problem away() { return new Conversation.Problem("gone", "Chelus isn't running.", 0); }
 
     // ---- What arrives
 
-    @Override
-    public void line(String json) { main.after(0, () -> take(json)); }
+    /** The other end went away by itself. */
+    private void ended(String why) {
+        // Android may have ended it to get memory back. Once is an accident; twice in a row is not.
+        boolean again = !standIn && seconds() - startedAt > SOON_S;
+        gone(new Conversation.Problem("gone", why, 0), again);
+        if (again) start();
+    }
 
-    @Override
-    public void closed(String why) {
-        main.after(0, () -> {
-            connected = false;
-            lost = true;
-            retrying.clear();
-            making.clear();
-            jobs.clear();
-            busy.clear();
-            asks.clear();
-            waiting.clear();
-            live.clear();
-            open.cutOff(new Conversation.Problem("gone", why, 0));
-            tell();
-        });
+    private void gone(Conversation.Problem why, boolean again) {
+        connected = false;
+        lost = true;
+        trouble = why;
+        retrying.clear();
+        making.clear();
+        jobs.clear();
+        busy.clear();
+        asks.clear();
+        waiting.clear();
+        live.clear();
+        // What was said into the void stays on screen, with the reason under it.
+        if (open.turn != null) cut = why;
+        if (open.turn != null || !held.isEmpty() || !again && !open.items.isEmpty()) open.cutOff(why);
+        open.ask = null;
+        held.clear();
+        if (signIn != null) signIn.ended("failed", why);
+        tell();
     }
 
     private void take(String line) {
@@ -322,6 +453,18 @@ public final class Chelus implements Link.Ear {
             JSONObject r = o.optJSONObject("result");
             if (r != null || !o.has("error")) a.got(r == null ? new JSONObject() : r, null);
             else a.got(null, Conversation.Problem.from(o.optJSONObject("error")));
+            return;
+        }
+        if (event.equals("signin.state")) {
+            learn(o);
+            if (signIn != null) signIn.ended(o.optString("state"),
+                    o.has("error") ? Conversation.Problem.from(o.optJSONObject("error")) : null);
+            tell();
+            return;
+        }
+        if (event.equals("background.done")) {
+            open.note(text(o, "text"));
+            tell();
             return;
         }
         JSONObject asked = o.optJSONObject("approval");
@@ -394,7 +537,10 @@ public final class Chelus implements Link.Ear {
         }
     }
 
-    private void tell() { if (watcher != null) watcher.changed(); }
+    private void tell() {
+        if (work != null) work.run();
+        if (watcher != null) watcher.changed();
+    }
 
     private void request(String method, JSONObject params, Answer a) {
         long id = ++requests;
@@ -402,13 +548,13 @@ public final class Chelus implements Link.Ear {
         link.write(json("id", id, "method", method, "params", params).toString());
     }
 
-    static JSONObject json(Object... pairs) {
+    public static JSONObject json(Object... pairs) {
         JSONObject o = new JSONObject();
         for (int i = 0; i + 1 < pairs.length; i += 2) put(o, (String) pairs[i], pairs[i + 1]);
         return o;
     }
 
-    static void put(JSONObject o, String key, Object value) {
+    public static void put(JSONObject o, String key, Object value) {
         try {
             o.put(key, value);
         } catch (JSONException e) {

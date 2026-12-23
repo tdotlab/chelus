@@ -36,6 +36,15 @@ android {
         noCompress 'zip', 'mp4'
     }
 
+    // libchelus.so is a program, not a library: Chelus itself, which ci puts in src/<name>/jniLibs.
+    // It has to be a real file to run, so Android must unpack it when the app is installed.
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += '**/libchelus.so'
+        }
+    }
+
     signingConfigs {
         test {
             if (testKey) {

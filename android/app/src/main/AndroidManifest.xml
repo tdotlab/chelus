@@ -4,6 +4,10 @@
     <!-- For the terminal and Chelus. Programs they run have the app's own permissions. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- To finish what Chelus is doing after the person leaves the app. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Android 11 and later hide other apps from us unless we say what we look for. -->
     <queries>
         <intent>
@@ -35,5 +39,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".Keeper"
+            android:exported="false" />
     </application>
 </manifest>

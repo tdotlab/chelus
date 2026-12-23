@@ -78,7 +78,7 @@ public final class Conversation {
         public String title = "";
         public String summary = "";
         public String tool = "";
-        /** running, done, failed, stopped or denied. */
+        /** running, waiting (for an OK), done, failed, stopped, denied or not_run. */
         public String status = "running";
         /** It needed an OK. */
         public boolean asked;
@@ -177,13 +177,16 @@ public final class Conversation {
                 }
                 case "chelus": add(Kind.CHELUS, "").text = r.optString("text"); break;
                 case "step": {
+                    // This one waits for an OK, and the question itself is on screen.
+                    if (r.optString("status").equals("waiting")) break;
                     Step s = step(r.optString("step"), r.has("approval"));
                     s.title = r.optString("title");
                     s.tool = r.optString("tool");
                     s.summary = text(r, "summary");
-                    s.status = r.has("status") ? r.optString("status") : r.optBoolean("ok", true) ? "done" : "failed";
+                    s.status = r.optString("status", "done");
                     break;
                 }
+                case "notice": add(Kind.NOTE, "").text = r.optString("text"); break;
                 default: // A newer Chelus may know more kinds. Skip what this app does not.
             }
         }
@@ -283,6 +286,8 @@ public final class Conversation {
             default: return false;
         }
     }
+
+    void note(String text) { if (!text.isEmpty()) add(Kind.NOTE, "").text = text; }
 
     /** Puts a job's result in the conversation, under the job's name. */
     void job(String label, String text) {

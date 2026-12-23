@@ -2,11 +2,17 @@ package com.chelus;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -47,7 +53,8 @@ final class Shelf extends FrameLayout {
     private final Runnable closed;
     private final TextView title;
     private final ScrollView scroll;
-    private final LinearLayout list;
+    /** Where the next line goes. */
+    private LinearLayout list;
     private final List<Open> stack = new ArrayList<>();
     /** Goes up whenever another page takes the screen, so a late answer knows to stay quiet. */
     private int drawn;
@@ -89,7 +96,7 @@ final class Shelf extends FrameLayout {
     /** Starts over with this page, as when the sidebar picks a place. */
     void open(String name, Page page) {
         stack.clear();
-        getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
+        hideKeyboard();
         stack.add(new Open(name, page));
         draw();
         setVisibility(VISIBLE);
@@ -121,6 +128,7 @@ final class Shelf extends FrameLayout {
     void close() {
         if (stack.isEmpty()) return;
         stack.clear();
+        hideKeyboard();
         drawn++;
         setVisibility(GONE);
         list.removeAllViews();
@@ -145,6 +153,87 @@ final class Shelf extends FrameLayout {
     boolean stale(int ticket) { return ticket != drawn; }
 
     void clear() { list.removeAllViews(); }
+
+    /** An empty place further up the page, to fill or change later. */
+    LinearLayout slot() {
+        LinearLayout l = new LinearLayout(getContext());
+        l.setOrientation(LinearLayout.VERTICAL);
+        list.addView(l, new LinearLayout.LayoutParams(FULL, WRAP));
+        return l;
+    }
+
+    /** Whatever is drawn meanwhile goes in that place, instead of what it held. */
+    void into(LinearLayout slot, Runnable draw) {
+        LinearLayout was = list;
+        slot.removeAllViews();
+        list = slot;
+        draw.run();
+        list = was;
+    }
+
+    /** One line in that place: how something went. */
+    void say(LinearLayout slot, String words, boolean bad) {
+        slot.removeAllViews();
+        if (words.isEmpty()) return;
+        TextView t = look.prose(words, 14, bad ? look.bad : look.mute);
+        t.setPadding(look.px(10), look.px(8), look.px(10), look.px(4));
+        slot.addView(t);
+        slot.announceForAccessibility(words);
+    }
+
+    /** A line to type in. A secret one shows dots, and the keyboard is told not to learn from it. */
+    EditText field(String hint, boolean secret) {
+        EditText e = new EditText(getContext());
+        e.setBackground(look.box(look.card, look.rule, 14));
+        e.setHint(hint);
+        e.setHintTextColor(look.mute);
+        e.setTextColor(look.ink);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        e.setSingleLine();
+        e.setInputType(InputType.TYPE_CLASS_TEXT | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+        e.setTypeface(Look.SANS); // After the input type, which picks a typewriter face for secrets.
+        e.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        if (secret) e.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+        e.setPadding(look.px(14), 0, look.px(14), 0);
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, look.px(48));
+        l.setMargins(look.px(4), look.px(6), look.px(4), look.px(4));
+        list.addView(e, l);
+        return e;
+    }
+
+    void typed(EditText in, Runnable then) {
+        in.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int n) {}
+            @Override public void afterTextChanged(Editable s) { then.run(); }
+        });
+    }
+
+    void hideKeyboard() {
+        getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
+    }
+
+    /** A code to read or type over somewhere else. */
+    void big(String words) {
+        TextView t = look.mono(words, 26, look.ink);
+        t.setTextIsSelectable(true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(look.px(10), look.px(18), look.px(10), look.px(18));
+        t.setBackground(look.box(look.card, look.rule, 16));
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, WRAP);
+        l.setMargins(look.px(4), look.px(6), look.px(4), look.px(6));
+        list.addView(t, l);
+    }
+
+    void mainButton(String name, Runnable tap) {
+        TextView t = look.mainButton(name);
+        t.setOnClickListener(v -> tap.run());
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, look.px(48));
+        l.setMargins(look.px(4), look.px(6), look.px(4), 0);
+        list.addView(t, l);
+    }
 
     /** A line to tap, or just to read when tap is null. */
     void row(int icon, String name, String under, Runnable tap) {

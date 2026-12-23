@@ -1,0 +1,50 @@
+# Builds Chelus itself for Android's processors with Google's NDK. The other two workflows use it.
+name: Chelus programs
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - {abi: arm64-v8a, target: aarch64-linux-android, clang: aarch64-linux-android26-clang}
+          - {abi: armeabi-v7a, target: armv7-linux-androideabi, clang: armv7a-linux-androideabi26-clang}
+          # For the emulators; no phone needs it.
+          - {abi: x86_64, target: x86_64-linux-android, clang: x86_64-linux-android26-clang}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The same sources make the same program, so a change to the app alone doesn't build it again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: made
+        with:
+          path: lib
+          key: libchelus-${{ matrix.abi }}-${{ hashFiles('src/**', 'skills/**', 'Cargo.*', '.github/workflows/chelus-programs.yml') }}
+      - name: Build
+        if: steps.made.outputs.cache-hit != 'true'
+        env:
+          TARGET: ${{ matrix.target }}
+          CLANG: ${{ matrix.clang }}
+        run: |
+          rustup target add "$TARGET"
+          tools="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          low=${TARGET//-/_}
+          export "CC_$low=$tools/$CLANG" "AR_$low=$tools/llvm-ar"
+          export "CARGO_TARGET_${low^^}_LINKER=$tools/$CLANG"
+          cargo build --release --locked --target "$TARGET"
+          # Android only unpacks and runs files named like a library from an app.
+          mkdir -p "lib/${{ matrix.abi }}"
+          cp "target/$TARGET/release/chelus" "lib/${{ matrix.abi }}/libchelus.so"
+          "$tools/llvm-readelf" -hd "lib/${{ matrix.abi }}/libchelus.so" | grep -E "Class|Machine|Type|NEEDED"
+      - run: ls -l lib/*
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: libchelus-${{ matrix.abi }}
+          path: lib/

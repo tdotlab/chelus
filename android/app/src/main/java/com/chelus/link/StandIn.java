@@ -11,12 +11,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Pretends to be Chelus, so the screens can be built and tried before the real one can talk to
- * them. It speaks the same messages over the same link, runs nothing, reads nothing and has no
+ * Pretends to be Chelus, so every screen can be tried without a model or an account. It speaks the same messages over the same link, runs nothing, reads nothing and has no
  * network. It says so in its first answer ("stand_in"), and the app shows that to the person.
  *
- * Certain words in a message pick a scene: see {@link #SCENES}. Delete this file once the real
- * program is wired in.
+ * Certain words in a message pick a scene: see {@link #SCENES}. The emulator tests play them, and it
+ * steps in when a build comes without the real program.
  */
 public final class StandIn implements Link {
 
@@ -268,7 +267,7 @@ public final class StandIn implements Link {
             if (!output.isEmpty()) run(() -> out(json("event", "step.output", "step", id, "text", output)));
             run(() -> {
                 put(row, "status", status);
-                put(row, "ok", status.equals("done"));
+                put(row, "status", status);
                 put(row, "summary", summary);
                 chat.rows.add(row);
                 out(json("event", "step.end", "step", id, "status", status, "summary", summary, "exit_code", exit));
@@ -316,7 +315,7 @@ public final class StandIn implements Link {
                     if (!yes) {
                         String said = command.isEmpty() ? title : command;
                         chat.rows.add(json("kind", "step", "turn", turn, "step", step, "title", said, "tool", tool,
-                                "status", "denied", "ok", false, "summary", "You said no",
+                                "status", "denied", "summary", "You said no",
                                 "approval", json("choice", "deny")));
                         out(json("event", "step.end", "step", step, "status", "denied", "summary", "You said no"));
                     }
@@ -505,7 +504,7 @@ public final class StandIn implements Link {
     }
 
     private void did(Chat c, String title, String summary) {
-        c.rows.add(json("kind", "step", "turn", c.turn, "step", c.turn + "." + (++next), "title", title, "ok", true, "summary", summary));
+        c.rows.add(json("kind", "step", "turn", c.turn, "step", c.turn + "." + (++next), "title", title, "status", "done", "summary", summary));
     }
 
     private void said(Chat c, String text) {

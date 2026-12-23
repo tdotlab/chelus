@@ -49,13 +49,27 @@ public class LinkTest {
         }
     }
 
+    /** The stand-in, with its line to the app in the test's hands. */
+    private static final class Wire implements Link {
+        final Link in;
+        Ear ear;
+
+        Wire(Link in) { this.in = in; }
+
+        @Override public void start(Ear e) { in.start(ear = e); }
+        @Override public void write(String json) { in.write(json); }
+        @Override public void stop() { in.stop(); }
+        @Override public boolean pretends() { return in.pretends(); }
+    }
+
     private Clock clock;
+    private Wire wire;
     private Chelus chelus;
 
     @Before
     public void start() {
         clock = new Clock();
-        chelus = new Chelus(new StandIn(clock, () -> 1_800_000_000L + clock.now / 1000), clock,
+        chelus = new Chelus(wire = new Wire(new StandIn(clock, () -> 1_800_000_000L + clock.now / 1000)), clock,
                 at -> "3:00 PM", "/home");
         chelus.start();
         clock.run(100);
@@ -211,7 +225,7 @@ public class LinkTest {
         send("What's eating my storage?");
         clock.run(900);
         assertTrue(chelus.open.items.get(1).running());
-        chelus.closed("Android stopped Chelus.");
+        wire.ear.closed("Android stopped Chelus.");
         clock.run(10);
         assertFalse(chelus.connected);
         assertFalse(chelus.open.items.get(1).running());
@@ -221,9 +235,9 @@ public class LinkTest {
 
     @Test
     public void junkAndUnknownEventsAreIgnored() throws Exception {
-        chelus.line("warning: something printed to the pipe");
-        chelus.line(new JSONObject().put("event", "from.the.future").put("session", chelus.open.id).toString());
-        chelus.line("{\"id\":999,\"result\":{}}");
+        wire.ear.line("warning: something printed to the pipe");
+        wire.ear.line(new JSONObject().put("event", "from.the.future").put("session", chelus.open.id).toString());
+        wire.ear.line("{\"id\":999,\"result\":{}}");
         clock.run(10);
         assertTrue(chelus.open.items.isEmpty());
     }
@@ -415,7 +429,7 @@ public class LinkTest {
 
     @Test
     public void nothingIsAskedForOnceTheOtherEndIsGone() {
-        chelus.closed("Android stopped Chelus.");
+        wire.ear.closed("Android stopped Chelus.");
         clock.run(10);
         assertTrue(chelus.lost);
         assertFalse(chelus.reaching());

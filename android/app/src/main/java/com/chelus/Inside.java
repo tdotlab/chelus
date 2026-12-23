@@ -24,13 +24,15 @@ final class Inside extends FrameLayout {
         void close();
 
         void dark(boolean dark);
+
+        void model();
     }
 
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FULL = ViewGroup.LayoutParams.MATCH_PARENT;
 
     private final Look look;
     private final Chelus chelus;
-    private final TextView word, line, memory;
+    private final TextView word, line, memory, model;
 
     Inside(Context c, Look look, Chelus chelus, Acts acts) {
         super(c);
@@ -81,6 +83,10 @@ final class Inside extends FrameLayout {
 
         LinearLayout first = group(in);
         row(first, "Look", look.dark ? "Dark" : "Light", v -> acts.dark(!look.dark));
+        model = row(first, "Model", "", v -> acts.model());
+        model.setSingleLine();
+        model.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        model.setMaxWidth(wide - look.px(140));
 
         LinearLayout second = group(in);
         row(second, "Test build", version(c), null);
@@ -89,8 +95,8 @@ final class Inside extends FrameLayout {
         if (tools > 0) row(second, "Its Linux tools, unpacked", mb(tools), null);
         memory = row(second, "Memory in use", "", null);
 
-        TextView later = look.prose("Memory, notes, skills and jobs are in the menu. Storage and the model "
-                + "get a row here once they're built.", 13, look.mute);
+        TextView later = look.prose("Memory, notes, skills and jobs are in the menu. Storage gets a row here "
+                + "once it's built.", 13, look.mute);
         LinearLayout third = group(in);
         later.setPadding(0, look.px(10), 0, 0);
         third.addView(later);
@@ -119,6 +125,7 @@ final class Inside extends FrameLayout {
 
     void refresh() {
         word.setText(MainActivity.now(chelus));
+        model.setText(chelus.model == null ? "" : chelus.model.ready ? chelus.model.name : "None yet");
         line.setText(chelus.standIn ? "This is a stand-in, not Chelus yet.\nIt can't think or touch your phone. The terminal is real."
                 : "Chelus " + chelus.version);
     }

@@ -60,6 +60,8 @@ fn notes_can_be_written_found_saved_safely_and_binned() {
 fn skills_can_be_read_edited_deleted_and_brought_back() {
     let phone = Phone::new();
     let mut c = phone.hello();
+    // The starters are there from the first hello, as with every other way in.
+    assert!(c.ok("skill.list", json!({}))["skills"].as_array().unwrap().iter().any(|s| s["name"] == "arxiv"));
     let text = "---\nname: tea-brewing\ndescription: Brew loose tea well.\n---\n# Tea\n\nHeat water to 90 degrees.\n\n## When to Use\n\nTea.\n\n## Procedure\n\n1. Pour.\n";
     c.ok("skill.save", json!({ "name": "tea-brewing", "text": text }));
     let l = c.ok("skill.list", json!({}))["skills"].clone();

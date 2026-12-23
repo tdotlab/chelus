@@ -301,6 +301,7 @@ fn start(app: &Arc<App>, p: &Value) -> Result<Ready, AppError> {
     let guard = only_one(&s)?;
     let store = app.store()?;
     chat::prepare(&store).map_err(db_error)?;
+    crate::manage::seed_starter_skills_once(&s, false);
     Ok(Ready { app: Arc::clone(app), store, scheduler: None, _lock: guard })
 }
 

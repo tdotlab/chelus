@@ -421,3 +421,61 @@ pub(crate) fn ask(
     }?;
     settle(p, s, msg)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(id: &str, model: &str) -> (&'static Provider, Settings) {
+        let p = providers::find(id).unwrap();
+        let s = Settings { provider: id.into(), base_url: p.base_url.into(), model: model.into(), thinking: true, ..Settings::default() };
+        (p, s)
+    }
+
+    fn after_a_tool() -> Vec<Value> {
+        let call = |a: &str| json!({ "id": "x", "type": "function", "function": { "name": "f", "arguments": a } });
+        vec![
+            json!({ "role": "user", "content": "1" }),
+            json!({ "role": "assistant", "content": "", "reasoning_content": "hm", "tool_calls": [call("{}")] }),
+            json!({ "role": "tool", "tool_call_id": "x", "content": "r" }),
+            json!({ "role": "user", "content": "2" }),
+            json!({ "role": "assistant", "content": null, "tool_calls": [call("{broken")] }),
+            json!({ "role": "tool", "tool_call_id": "x", "content": "r" }),
+        ]
+    }
+
+    #[test]
+    fn a_conversation_started_elsewhere_goes_on() {
+        let (p, s) = set("gemini", "gemini-3-flash");
+        let (v, _) = build(p, &s, &after_a_tool(), &[], None);
+        let calls: Vec<&Value> = v["messages"].as_array().unwrap().iter().filter_map(|m| m["tool_calls"].get(0)).collect();
+        assert!(calls[0].get("extra_content").is_none(), "only the current turn's calls need it");
+        assert_eq!(calls[1]["extra_content"]["google"]["thought_signature"], NO_SIGNATURE);
+        assert_eq!(calls[1]["function"]["arguments"], "{}");
+
+        let (p, s) = set("mistral", "mistral-medium-latest");
+        let (v, _) = build(p, &s, &after_a_tool(), &[], None);
+        let roles: Vec<&str> = v["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "assistant", "user", "assistant", "tool"]);
+        assert_ne!(v["messages"][1]["tool_calls"][0]["id"], v["messages"][5]["tool_calls"][0]["id"]);
+
+        let (p, s) = set("moonshot", "kimi-k3");
+        let (v, _) = build(p, &s, &after_a_tool(), &[], None);
+        assert_eq!(v["messages"][4]["reasoning_content"], " ", "it refuses a call without any");
+    }
+
+    #[test]
+    fn an_existing_openrouter_or_openai_config_is_asked_the_right_way() {
+        let (_, mut s) = set("openrouter", "deepseek/deepseek-v4-pro");
+        s.provider = "openai".into();
+        assert_eq!(of(&s).unwrap().id, "openrouter");
+        s.base_url = "https://api.openai.com/v1".into();
+        assert_eq!(of(&s).unwrap().wire, Wire::Responses);
+        s.model = "gpt-4.1".into();
+        s.temperature = 0.5;
+        let (v, _) = build(of(&s).unwrap(), &s, &after_a_tool(), &[], None);
+        assert!(v.get("reasoning").is_none() && v["temperature"] == 0.5);
+        s.base_url = "https://example.com/v1".into();
+        assert!(of(&s).is_none());
+    }
+}

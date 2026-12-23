@@ -767,6 +767,11 @@ pub fn pick_model_interactive(s: &Settings) -> Result<Settings, ConfigError> {
         let key = crate::config::load_api_key(s)?;
         let models = fetch_models(Some(p), &s.base_url, &key).map_err(ConfigError)?;
         write_config_updates(s, &pick_model_and_level(s, Some(p), &models)?, &[])?;
+    } else if !s.is_local() {
+        let key = crate::config::load_api_key(s)?;
+        let models = fetch_models(None, &s.base_url, &key).map_err(ConfigError)?;
+        let m = pick_from_models(tty, &models, Some(&s.model), |id| Model::named(None, id))?;
+        write_config_updates(s, &[("model", text(&m.id))], &[])?;
     } else {
         let model = prompt_line(tty, "Model name", Some(&s.model))?;
         let ans = prompt_line(tty, "Enable thinking/reasoning? (y/n)", Some(if s.thinking { "y" } else { "n" }))?;

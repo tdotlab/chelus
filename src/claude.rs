@@ -99,6 +99,10 @@ fn assistant_blocks(msg: &Value, thinking: bool, ids: &mut WireCallIds) -> Vec<V
                 out.push(b.clone());
             }
         }
+        // Nor may a message end in thinking.
+        while out.last().is_some_and(is_thinking) {
+            out.pop();
+        }
         return out;
     }
     let mut out = user_blocks(msg.get("content"));
@@ -450,4 +454,73 @@ pub(crate) fn read(
         return Err(stream::broke_off());
     }
     parts.into_message(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asked(id: &str, at: Option<String>) -> Value {
+        let mut m = json!({ "role": "assistant", "content": null, "tool_calls": [
+            { "id": id, "type": "function", "function": { "name": "read_file", "arguments": "{\"path\":\"a\"}" } }] });
+        if let Some(at) = at {
+            m["_carry"] = json!({ "at": at, "blocks": [
+                { "type": "thinking", "thinking": "Hm.", "signature": "S" },
+                { "type": "tool_use", "id": id, "name": "read_file", "input": { "path": "a" } },
+                { "type": "thinking", "thinking": "Again.", "signature": "S2" },
+                { "type": "tool_use", "id": "repeat", "name": "read_file", "input": { "path": "a" } },
+            ] });
+        }
+        m
+    }
+
+    #[test]
+    fn thinking_goes_back_only_while_what_came_before_it_is_the_same() {
+        let level = Think::Level("low");
+        let start = vec![json!({ "role": "system", "content": "Be kind." }), json!({ "role": "user", "content": "old" }),
+            json!({ "role": "assistant", "content": "ok" }), json!({ "role": "user", "content": "Read a" })];
+        let (_, at) = build_payload("claude-opus-5-6", &start, &[], 100, level);
+        let mut next = start.clone();
+        next.push(asked("t1", Some(at)));
+        next.push(json!({ "role": "tool", "tool_call_id": "t1", "content": "text of a" }));
+        let (p, _) = build_payload("claude-opus-5-6", &next, &[], 100, level);
+        // What was thought after a repeated call that was dropped can't stay either.
+        assert_eq!(p["messages"][3]["content"].as_array().unwrap().iter().map(|b| b["type"].as_str().unwrap()).collect::<Vec<_>>(), ["thinking", "tool_use"]);
+        // The oldest messages fall out of the window.
+        next.drain(1..3);
+        let (p, _) = build_payload("claude-opus-5-6", &next, &[], 100, level);
+        assert!(!p.to_string().contains("signature"));
+        assert!(p.to_string().contains("tool_use"));
+        // Older models don't mind.
+        let (p, _) = build_payload("claude-haiku-4-5", &next, &[], 8000, level);
+        assert!(p.to_string().contains("signature"));
+        assert_eq!(p["thinking"], json!({ "type": "enabled", "budget_tokens": 2048 }));
+        // But they won't go on with a call whose thinking is gone.
+        next[2] = asked("t1", None);
+        let (p, _) = build_payload("claude-haiku-4-5", &next, &[], 8000, level);
+        assert!(p.get("thinking").is_none());
+    }
+
+    #[test]
+    fn calls_from_other_services_and_pictures_fit_in() {
+        let mut bad = asked("run_shell:0", None);
+        bad["tool_calls"][0]["function"]["arguments"] = json!("{\"path\": \"a");
+        let msgs = vec![
+            asked("run_shell:0", None),
+            json!({ "role": "tool", "tool_call_id": "run_shell:0", "content": "" }),
+            bad,
+            json!({ "role": "tool", "tool_call_id": "run_shell:0", "content": "error" }),
+            json!({ "role": "user", "content": "x", "api_content": [{ "type": "text", "text": "See" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,QUJD" } }] }),
+        ];
+        let (p, _) = build_payload("claude-sonnet-5", &msgs, &[], 100, Think::Off);
+        let m = p["messages"].as_array().unwrap();
+        assert_eq!(m[0]["role"], "user", "a conversation starts with a question");
+        let (a, b) = (&m[1]["content"][0]["id"], &m[3]["content"][0]["id"]);
+        assert!(a != b && clean_id(a.as_str().unwrap()) == a.as_str().unwrap());
+        assert_eq!((&m[2]["content"][0]["tool_use_id"], &m[4]["content"][0]["tool_use_id"]), (a, b));
+        assert_eq!(m[3]["content"][0]["input"], json!({}));
+        assert_eq!(m[4]["content"][2]["source"], json!({ "type": "base64", "media_type": "image/png", "data": "QUJD" }));
+        assert_eq!(p["thinking"], json!({ "type": "disabled" }));
+    }
 }

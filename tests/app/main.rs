@@ -6,4 +6,5 @@ mod harness;
 mod jobs;
 mod library;
 mod phone;
+mod providers;
 mod setup;

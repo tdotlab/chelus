@@ -149,8 +149,8 @@ def hide_keyboard():
 
 
 def fill(at, text):
-    """Types into the page's nth box, counted from the top."""
-    boxes = [n for n in nodes() if n.get("class") == "android.widget.EditText"]
+    """Types into the page's nth box, counted from the top. The chat's own is still there behind it."""
+    boxes = [n for n in nodes() if n.get("class") == "android.widget.EditText" and n.get("text") != "Message Chelus"]
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", boxes[at]["bounds"]))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
     time.sleep(.8)

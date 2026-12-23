@@ -12,7 +12,7 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
 |---|---|---|
 | Galaxy S25, Termux | Owner runs 0.9.0 on it | Logged soak test |
 | Kindle Basic 10th gen (jailbroken), ARMv7 static musl | 2026-12-22: ChatGPT device-code sign-in and a real `gpt-6-luna` answer on the device, with `HOME` moved off RAM-backed `/tmp` | Reboot persistence, tools, Telegram, long runs |
-| Android app | See below | A physical phone with the real back end |
+| Android app, Galaxy S25 Ultra | Owner uses test build 0.1.3 with the real back end | Later builds, API keys, unattended jobs |
 
 ## Edition summary
 
@@ -43,11 +43,13 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
 
 ## Android app (`android/`)
 
-Updated 2026-12-22. The APK carries `chelus app`, the Termux-derived base and the app; see [android/README.md](../android/README.md) for what is not built.
+Updated 2026-12-23. The APK carries `chelus app`, the Termux-derived base and the app; see [android/README.md](../android/README.md) for what is not built.
 
-- **On a phone:** the owner used test build 0.1.2 on a real phone on 2026-12-22. It found a false "Reconnecting" after the phone slept, `proot-distro` failing to install, and no quick way to change the model. All three are fixed in the source, but the fixes have not been on a phone yet.
-- **Verified on a PC:** unit tests, some of which drive a real host `chelus app` through the app's own link against a pretend model; lint; release builds for arm64, arm32 and x86_64. The package hook repacked the real git, nodejs-lts, openssh, proot, proot-distro and python packages of 2026-12-22; `proot-distro` has not been run.
-- **Pictures, not a phone:** the chat, the model picker and the model pages were drawn with Robolectric against a real host `chelus app` and a pretend model, in dark at 411 dp and in light at 320 dp with text at 1.4 times. Playing the turtle's clips has not been seen on any Android yet; `android/ci/walk.py` covers the picker on GitHub's emulators, but has not run since these changes.
+- **On a phone:** the owner has used test builds 0.1.2 and 0.1.3 on a real phone. 0.1.2 found a false "Reconnecting" after the phone slept, `proot-distro` failing to install, and no quick way to change the model. The page that lists every provider came after 0.1.3 and has not been on a phone.
+- **On emulated phones** (GitHub Actions, small Android 11 and big Android 15, x86_64, a pretend model): `android/ci/walk.py` goes through the first run, a key that is turned down, a list of 302 models and its search, changing the model, a streamed answer that finishes while another app is in front, stop, approvals from chat and terminal, the sidebar's pages, a kill of the app and of Chelus alone, installing a package, turning the phone and large text.
+- **On ARM, without a phone:** the Linux tools and the Chelus program from the arm64 and arm32 APKs start in Termux's container image, and a package installs.
+- **Unit tests:** some of them drive a real host `chelus app` through the app's own link against a pretend model. The package hook repacked the real git, nodejs-lts, openssh, proot, proot-distro and python packages of 2026-12-22; `proot-distro` has not been run.
+- **Not yet verified:** any provider with a live API key from the app, and a night of Doze.
 - **Known risk:** Android 12 and later may kill child processes of apps that start many of them, which can affect long terminal jobs.
 
 ## API providers by name

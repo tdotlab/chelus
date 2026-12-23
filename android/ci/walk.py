@@ -384,7 +384,7 @@ def chat():
     shot("denied")
 
     for name, inside in (("Files", "~"), ("Memory", "About you"), ("Notes", "No notes yet"),
-                         ("Skills", "systematic-debugging"), ("Jobs", "No jobs yet")):
+                         ("Skills", "chelus-guide"), ("Jobs", "No jobs yet")):
         place(name)
         see(inside)
         shot(name.lower())
@@ -516,7 +516,7 @@ def terminal():
     adb("shell", "settings", "put", "system", "font_scale", "1.6")
     time.sleep(2.5)
     new_chat()
-    tap("Message Chelus")
+    tap("keep me")
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
     for _ in range(8):
         adb("shell", "input", "keyevent", "KEYCODE_DEL")

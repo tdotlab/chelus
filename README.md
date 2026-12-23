@@ -22,7 +22,7 @@ The agent lives on your device. The model does not: Chelus talks to ChatGPT, Ope
 |---|---|---|---|
 | **Galaxy S25** (ARM64 Android) | Rust binary in Termux | Runs Chelus 0.9.0 | A logged multi-day unattended run |
 | **Kindle Basic, 10th gen** (jailbroken, e-ink) | The ordinary ARMv7 static binary, over SSH | ChatGPT device-code sign-in and a real answer from `gpt-6-luna`, on the device | Survival across a reboot, tools, Telegram, long runs |
-| **Android app** (ARM64 and ARMv7, Android 8+) | [`android/`](android/README.md): chat, avatar and a real terminal in one APK | Used on a real phone by its owner (test build 0.1.2, 2026-12-22), who came back with a list of faults | The fixes since then, on a phone |
+| **Android app** (ARM64 and ARMv7, Android 8+) | [`android/`](android/README.md): chat, avatar and a real terminal in one APK | Used on a real phone by its owner (test build 0.1.3, 2026-12-23) | The provider list and API keys added since, on a phone |
 | **Galaxy A10e** (32-bit Termux) | [Chelus Legacy](legacy/README.md), the Python edition | Used live, including Telegram and scheduled jobs | The Rust binary |
 | **iPad** (iSH, Alpine i686) | Chelus Legacy | `ask` and `chat` | The Rust binary |
 | **x86_64 Linux** | Rust binary | The test suite | |

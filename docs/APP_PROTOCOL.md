@@ -23,7 +23,7 @@ The first request. Its answer holds enough to draw the first screen.
 ```json
 {"id":1,"method":"hello","params":{"protocol":1,"app":"0.1.0","folder":"/data/data/…/home"}}
 {"id":1,"result":{"protocol":1,"chelus":"0.9.0","home":"/data/data/…/home","folder":"/data/data/…/home","shell":"/data/data/…/usr/bin/sh",
-  "model":{"provider":"codex","model":"gpt-6-luna","reasoning":"medium","ready":true},
+  "model":{"provider":"codex","provider_name":"ChatGPT (Codex OAuth)","model":"gpt-6-luna","reasoning":"medium","ready":true},
   "session":12,"running":[],"approvals":[],"next_job_at":1797969600.0,
   "counts":{"notes":38,"skills":4,"jobs":3,"changes":0},
   "memory":{"used":1640,"limit":2200},"user":{"used":890,"limit":1375},"telegram":false}}
@@ -156,15 +156,20 @@ Adding a package is two calls, so nothing downloads before the size is on screen
 | `signin.start` | | `code`, `url`, `expires_at`; then one `signin.state` event |
 | `signin.cancel`, `signin.out` | | |
 | `signin.status` | | `signed_in`, `plan?`, `email?` |
-| `key.check` | `provider`, `key`, `base_url?` | `ok`, `checked`, `models:[…]`; nothing is saved |
+| `provider.list` | | `providers:[{id,name,note,kind,key_url?,base_url?,ready,active}]`, `current` |
+| `provider.use` | `provider`, `model?` | `model` as in `hello`; for a provider that is `ready` |
+| `key.check` | `provider`, `key`, `base_url?` | `ok`, `checked`, `models:[id…]`, `list:[{id,name,reasoning:[…]}]`; nothing is saved |
 | `key.save` | `provider`, `key`, `base_url?`, `model?` | `model` as in `hello` |
 | `model.list` | | `models:[{id,name,reasoning:[…]}]`, `current`, `reasoning`. An empty `reasoning` means it can't be chosen for this service. `off` with ChatGPT leaves the choice to the model |
 | `model.set` | `model?`, `reasoning?` | `model`. A new model that doesn't know the current reasoning level gets its own default one |
 
 - `base.unpack` takes a Termux bootstrap zip (with its `SYMLINKS.txt`). It unpacks beside `prefix` and swaps the folder in at the end, so a killed unpack never leaves half a base. It runs before anything else exists, so `chelus` itself has to sit with the app's native libraries. A healthy base is only replaced with `replace:true`. These two methods work before `hello`.
 - `signin.state {state,plan?,email?,model?,error?}` ends as `done`, `failed`, `expired` or `cancelled`. `done` also switches the model provider to ChatGPT.
-- `provider` is `deepseek` or `openai` (anything OpenAI-compatible, with `base_url`). `key.check` with `checked:false` means the service gave no way to test the key for free. A `base_url` must be `https`, except on the phone itself or a private network.
-- `reasoning` is `off`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. An empty list means the service has no such setting. A change counts from the next turn.
+- `provider.list` is the provider screen, in the order to show it. Draw it from the answer rather than from a list of your own: a newer Chelus may know more of them. `kind` says what a tap leads to: `key` asks for a key (`key_url` is where a person gets one), `signin` starts `signin.start`, and `address` asks for a `base_url`, a key and a model. `ready` means that its key or sign-in is saved, so `provider.use` can go back to it without asking again. `current` is the `active` one's id, or `local` for a local model server.
+- Setting up a `key` provider: `key.check {provider,key}`, let the person pick from `list` (it can hold hundreds of models, so give it a search field, and let them type a name that isn't in it), then `key.save {provider,key,model}`, then `model.set {reasoning}` if they picked a level. Without `model` it starts with the provider's usual one. A key is kept for each provider, so changing over doesn't lose the others.
+- `provider` is an `id` with `kind:"key"`, or `custom` with a `base_url`. `openai` with another service's `base_url` still works as it did. `key.check` with `checked:false` means the service gave no way to test the key for free. A `base_url` must be `https`, except on the phone itself or a private network.
+- `model` in `hello`, `state` and these answers is `{provider,provider_name,model,reasoning,ready,problem?}`; show `provider_name`.
+- `reasoning` is `off`, `low`, `medium`, `high`, `xhigh`, `max` or `ultra`. Each model lists the ones it takes; a list without `off` means it always thinks, and an empty one that it has no such setting or that Chelus knows of none. Another level than those is taken as the nearest one. A change counts from the next turn.
 - Keys go in and never come back out: no answer, event or log line holds one.
 
 ## Memory, notes and skills

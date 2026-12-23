@@ -102,10 +102,10 @@ fn host(s: &Settings) -> String {
     if s.is_codex() {
         return "ChatGPT".to_string();
     }
-    url::Url::parse(&s.base_url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .unwrap_or_else(|| "the model service".to_string())
+    match setup::host_of(&s.base_url) {
+        h if h.is_empty() => "the model service".to_string(),
+        h => h,
+    }
 }
 
 impl App {
@@ -184,7 +184,12 @@ impl App {
     fn model(&self) -> Value {
         let s = self.settings();
         let mut v = json!({
-            "provider": if s.is_codex() { "codex" } else { s.provider.as_str() },
+            "provider": match crate::providers::of(&s) {
+                _ if s.is_codex() => "codex",
+                Some(p) => p.id,
+                None => s.provider.as_str(),
+            },
+            "provider_name": crate::providers::label(&s),
             "model": s.model,
             "reasoning": setup::reasoning(&s),
             "ready": true,
@@ -481,7 +486,7 @@ fn handle(app: &Arc<App>, store: &Store, method: &str, p: Value) -> Act {
         "chat" | "approval" | "grant" | "shell" => chat::handle(app, store, method, p),
         "job" => Act::Now(jobs::handle(app, store, method, &p)),
         "storage" | "package" => package_method(app, method, p),
-        "signin" | "key" | "model" => setup::handle(app, method, p),
+        "signin" | "key" | "model" | "provider" => setup::handle(app, method, p),
         "memory" | "note" | "skill" | "change" => library::handle(app, method, p),
         "device" if method == "device.wake" => {
             crate::stream::wake();

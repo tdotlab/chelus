@@ -8,7 +8,7 @@
 
 Chelus is a small persistent AI agent in a single native binary: about 5 MB on disk on ARM and about 5 MB of RAM at rest, with nothing else to install underneath it. It has tools, approvals, memory, a Markdown notes folder, skills, scheduled jobs and a Telegram bridge. It was born on a cheap phone, and it now runs on things that were never meant to host an agent, an e-reader among them.
 
-The agent lives on your device. The model does not: Chelus talks to ChatGPT, DeepSeek or any OpenAI-compatible API, so your prompts and tool results go to that provider. (An experimental [local profile](docs/LOCAL.md) swaps in a tiny on-device model.)
+The agent lives on your device. The model does not: Chelus talks to ChatGPT, OpenRouter, Claude, Gemini and other providers, or any OpenAI-compatible API, so your prompts and tool results go to that provider. (An experimental [local profile](docs/LOCAL.md) swaps in a tiny on-device model.)
 
 [Where it runs](#where-it-runs) · [How small](#how-small) · [Install](#install) · [Connect a model](#connect-a-model) · [Use](#use) · [Safety](#safety) · [Development](#development)
 
@@ -90,7 +90,7 @@ ssh -t kindle 'HOME=/var/local/chelus-home /var/local/chelus'
 
 ### Android app
 
-A native app with its own trimmed Termux inside, so there is nothing else to install. Chat is the home screen, with Chelus's avatar above it; a sidebar opens a real terminal, your files, memory, notes, skills, jobs and past conversations. Sign in to ChatGPT or paste an API key inside the app.
+A native app with its own trimmed Termux inside, so there is nothing else to install. Chat is the home screen, with Chelus's avatar above it; a sidebar opens a real terminal, your files, memory, notes, skills, jobs and past conversations. Paste an API key for any of the providers below, or sign in to ChatGPT, inside the app.
 
 It is young. Test APKs come from the [Android app workflow](https://github.com/tdotlab/chelus/actions/workflows/android.yml) (GitHub sign-in needed to download; arm64 is about 31 MB, arm32 about 26 MB). Scheduled jobs don't wake the phone, approvals raise no notification, and test builds use a throwaway signing key. Full list and build steps: [android/README.md](android/README.md).
 
@@ -105,8 +105,8 @@ It is young. Test APKs come from the [Android app workflow](https://github.com/t
 | Provider | How |
 |---|---|
 | ChatGPT / Codex | `chelus login` shows a URL and a code; approve it on any device. No API key. Default model `gpt-6-luna`. |
-| DeepSeek (the default) | API key via `chelus setup`, `DEEPSEEK_API_KEY`, or `~/.config/chelus/deepseek.key` |
-| OpenAI-compatible (OpenRouter, Groq, your own `llama-server`...) | `provider = "openai"` with `base_url`, `model` and a key |
+| OpenRouter, Anthropic (Claude), OpenAI, Google Gemini, xAI, DeepSeek, Mistral, Groq, Moonshot AI (Kimi), Z.ai (GLM) | API key, picked by name in `chelus setup`; more under [Providers](#providers) |
+| Anything else that speaks the OpenAI way (your own `llama-server`...) | Its address, a model name and a key if it wants one, also in `chelus setup` |
 | On-device (experimental) | `profile = "local"` with `llama-server`; see [docs/LOCAL.md](docs/LOCAL.md) |
 
 ## Use
@@ -179,7 +179,7 @@ Schedules can be intervals (`every 2h`), one-shots (`in 30m`, `2027-01-02T09:00`
 `~/.config/chelus/config.toml`, edited safely with `chelus config set KEY VALUE` (bad values are rolled back). Some common settings:
 
 ```toml
-provider = "deepseek"        # "deepseek", "codex" or "openai"
+provider = "deepseek"        # see "Providers" below
 model = "deepseek-flash"
 thinking = false
 reasoning_effort = "high"    # low, medium, high, xhigh, max, ultra (model permitting)
@@ -194,6 +194,29 @@ skill_approval = "ask"
 ```
 
 Data lives in `~/.local/share/chelus/` and caches in `~/.cache/chelus/`; `CHELUS_CONFIG_DIR`, `CHELUS_DATA_DIR` and `CHELUS_CACHE_DIR` move them. Details and security boundaries: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### Providers
+
+`chelus setup provider` asks for the key and lets you pick from the provider's own list of models; `chelus model` changes the model later. Each provider keeps its key in a file of its own in `~/.config/chelus/`, so you can switch without typing it again. By hand, `provider` alone is enough unless the table says otherwise: the address, key and usual model follow from it.
+
+| `provider` | Service | Key file | Or this variable |
+| --- | --- | --- | --- |
+| `openrouter` | OpenRouter: hundreds of models with one key | `openrouter.key` | `OPENROUTER_API_KEY` |
+| `anthropic` | Anthropic: Claude | `anthropic.key` | `ANTHROPIC_API_KEY` |
+| `openai` | OpenAI, with `base_url = "https://api.openai.com/v1"` | `openai.key` | `OPENAI_API_KEY` |
+| `gemini` | Google Gemini | `gemini.key` | `GEMINI_API_KEY` |
+| `xai` | xAI: Grok | `xai.key` | `XAI_API_KEY` |
+| `deepseek` | DeepSeek | `deepseek.key` | `DEEPSEEK_API_KEY` |
+| `mistral` | Mistral | `mistral.key` | `MISTRAL_API_KEY` |
+| `groq` | Groq | `groq.key` | `GROQ_API_KEY` |
+| `moonshot` | Moonshot AI: Kimi | `moonshot.key` | `MOONSHOT_API_KEY` |
+| `zai` | Z.ai: GLM | `zai.key` | `ZAI_API_KEY` |
+| `codex` | ChatGPT sign-in | | |
+| `custom` | Any other OpenAI-compatible API, with its `base_url` and `model` | `custom.key` | |
+
+`provider = "openai"` with another service's `base_url`, `api_key_env` and `api_key_file` still works, as before there were names for them.
+
+`thinking` and `reasoning_effort` work with all of the named ones. A model that lacks a level gets the nearest one it has, and one that can't stop thinking gets its lowest.
 
 ## Status
 

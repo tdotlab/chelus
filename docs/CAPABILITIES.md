@@ -33,7 +33,7 @@ This document lists what ships **out of the box** in Chelus, separate from exter
 
 ## 2. Built-in subsystems
 
-- **Providers & Auth:** ChatGPT/Codex OAuth (device-code login, token refresh, `~/.codex/auth.json` import, live model picker), DeepSeek API (with thinking/reasoning), any OpenAI-compatible API (OpenRouter, Groq, etc.), and the experimental `local` profile (`llama-server` / Ollama / LM Studio, trimmed to 5 tools, no key required).
+- **Providers & Auth:** ChatGPT/Codex OAuth (device-code login, token refresh, `~/.codex/auth.json` import, live model picker), API keys for OpenRouter, Anthropic, OpenAI, Google Gemini, xAI, DeepSeek, Mistral, Groq, Moonshot AI and Z.ai (each with its own key file, model list, reasoning levels, streaming and tools), any other OpenAI-compatible API, and the experimental `local` profile (`llama-server` / Ollama / LM Studio, trimmed to 5 tools, no key required).
 - **Interactive Setup Hub:** `chelus setup` configures provider/auth, Telegram (token, owner ID, guests), web tools & Brave Search key, feature toggles & paths (`notes_dir`, `workdir`, `memory`, `compaction`, `skill_approval`), starter skills, and `~/.config/chelus/env` keys directly from the CLI.
 - **Telegram Bridge:** Long-polling HTTPS bot (no open ports), owner + optional guest allowlist, ephemeral photo/vision input (up to 10 MiB), inline-keyboard approval & `/pending` cards, diff previews for `edit_file`, outage countdown with `/stop`, and `/stats` runtime footer.
 - **Scheduled Jobs (Cron):** Intervals (`30m`, `every 2h`), one-shots (`in 30m`, ISO timestamps), weekdays, 5-field cron, pre-scripts in `~/.local/share/chelus/scripts/` (`.sh`/`.py`), `--no-agent` zero-token script delivery, `[SILENT]` suppression, missed-run catch-up, and retry backoff.

@@ -10,6 +10,7 @@ from build import ROOT, normalize_base
 
 def source_signature(root: Path = ROOT) -> tuple:
     files = [root / 'build.py', root / 'content.py',
+             root.parent / 'legacy/chelus/config.py', root.parent / 'chelus/config.py',
              root.parent / 'src/config.rs',
              root.parent / 'assets/chelus-header.svg', *list((root / 'templates').rglob('*')),
              *list((root / 'assets').rglob('*'))]

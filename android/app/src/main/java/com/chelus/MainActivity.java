@@ -117,7 +117,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             composer.addFile(path);
         });
         library = new Library(this, chelus);
-        models = new ModelPages(this, look, chelus, shelf);
+        models = new ModelPages(this, chelus, shelf);
         drawer = new Drawer(this, look, chelus, this::go);
         root.addView(drawer);
         sheet = new Sheet(this, look);
@@ -253,13 +253,17 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     private void fillEmpty() {
         boolean unpacking = base.state() == Base.State.UNPACKING;
         String title, why;
-        if (!chelus.connected) {
+        if (chelus.lost) {
+            title = "Chelus isn't running";
+            why = "It stopped and didn't come back by itself.";
+        } else if (!chelus.connected) {
             title = unpacking ? "Setting up" : "Waking up";
             why = unpacking ? "Unpacking the tools, " + (base.done() >> 20) + " of " + (base.total() >> 20)
                     + " MB. This happens once." : "";
         } else if (!chelus.model.ready) {
             title = "Connect a model";
-            why = "Chelus runs on this phone and thinks with a model you bring: your ChatGPT account or an API key.";
+            why = "Chelus runs on this phone and thinks with a model you bring: an API key from "
+                    + "OpenRouter, Anthropic, OpenAI, Google or another service, or your ChatGPT account.";
         } else {
             title = "What can I do?";
             why = "I can look around, run commands and change files here. Anything risky waits for your OK.";
@@ -272,6 +276,11 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         TextView t = look.prose(why, 15, look.ink);
         t.setPadding(0, look.px(8), 0, look.px(8));
         emptyIn.addView(t);
+        if (chelus.lost) {
+            TextView go = look.mainButton("Start it");
+            go.setOnClickListener(v -> chelus.retry());
+            emptyIn.addView(go, new LinearLayout.LayoutParams(FULL, WRAP));
+        }
         if (!chelus.connected) return;
         if (!chelus.model.ready) {
             TextView set = look.mainButton("Set up");
@@ -462,6 +471,9 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             }
         }
         sheet.heading("Model");
+        // Before the rows, because nobody scrolls past forty of them to find it.
+        if (offered != null && offered.all.size() > MODELS_HERE)
+            sheet.choice("Search all " + offered.all.size() + " models", () -> openPage("Model", models.list()));
         int shown = 0;
         if (offered == null) sheet.option(now.name, true, () -> {});
         else for (Models.One m : offered.all) {
@@ -472,8 +484,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             shown++;
         }
         if (!note.isEmpty()) sheet.note(note);
-        sheet.choice(offered != null && offered.all.size() > shown ? "All " + offered.all.size() + " models" : "Model settings",
-                this::openModel);
+        sheet.choice("Model settings", this::openModel);
         sheet.show();
         sheetIsModels = true;
     }

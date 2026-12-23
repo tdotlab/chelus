@@ -1,6 +1,6 @@
 # Project status
 
-Updated **2026-12-22**. This is the current-state source of truth—not a release announcement.
+Updated **2026-12-23**. This is the current-state source of truth—not a release announcement.
 
 As of 2026-12-20, `main` has been reorganized so the **Rust rewrite is flagship Chelus** at the repository root, and the finished stdlib-only Python 3.11+ edition is frozen under [`legacy/`](../legacy/README.md) as **Chelus Legacy** (not kept in feature-parity lockstep).
 
@@ -49,6 +49,14 @@ Updated 2026-12-22. The APK carries `chelus app`, the Termux-derived base and th
 - **Verified on a PC:** unit tests, some of which drive a real host `chelus app` through the app's own link against a pretend model; lint; release builds for arm64, arm32 and x86_64. The package hook repacked the real git, nodejs-lts, openssh, proot, proot-distro and python packages of 2026-12-22; `proot-distro` has not been run.
 - **Pictures, not a phone:** the chat, the model picker and the model pages were drawn with Robolectric against a real host `chelus app` and a pretend model, in dark at 411 dp and in light at 320 dp with text at 1.4 times. Playing the turtle's clips has not been seen on any Android yet; `android/ci/walk.py` covers the picker on GitHub's emulators, but has not run since these changes.
 - **Known risk:** Android 12 and later may kill child processes of apps that start many of them, which can affect long terminal jobs.
+
+## API providers by name
+
+Added 2026-12-23: OpenRouter, Anthropic, OpenAI, Google Gemini, xAI, Mistral, Groq, Moonshot AI and Z.ai, next to DeepSeek. Request formats follow each provider's documentation as of that day.
+
+- **Mocked tests:** `tests/app/providers.rs` drives the real process for all ten: a streamed turn with a tool call and its result, what has to be sent back within a turn, stop, refused settings, about twenty kinds of error, the list and switching for the app, and older config files. The setup wizard was walked through in a terminal with a custom address only.
+- **Memory** (x86_64, one turn in `chelus app`): its own memory is unchanged at 1.5 MB. The program is 151 KB larger.
+- **Not yet verified:** any of the new ones with a live key.
 
 ## Android app back end (`chelus app`)
 

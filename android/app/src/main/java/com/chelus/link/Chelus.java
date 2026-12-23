@@ -47,6 +47,8 @@ public final class Chelus implements Link.Ear {
     /** Which model Chelus is set to use, and whether it can: from {@code hello} and later changes. */
     public static final class Model {
         public String provider = "", name = "", reasoning = "";
+        /** What a person calls the provider. */
+        public String service = "";
         /** There is a sign-in or a key for it. */
         public boolean ready;
 
@@ -54,6 +56,7 @@ public final class Chelus implements Link.Ear {
             Model m = new Model();
             if (o == null) return m;
             m.provider = text(o, "provider");
+            m.service = text(o, "provider_name");
             m.name = text(o, "model");
             m.reasoning = text(o, "reasoning");
             m.ready = o.optBoolean("ready");
@@ -269,7 +272,7 @@ public final class Chelus implements Link.Ear {
     private void openChat(long id, long otherwise) {
         Conversation running = live.get(id);
         if (running != null && running.turn != null) { settle(running); return; }
-        request("chat.open", json("session", id), (r, p) -> {
+        request("chat.open", json("session", id, "limit", 100), (r, p) -> {
             if (r == null && otherwise > 0) { openChat(otherwise); return; }
             if (r == null) { open.problem(p); tell(); return; }
             Conversation c = new Conversation(id);
@@ -411,6 +414,8 @@ public final class Chelus implements Link.Ear {
         if (!connected) { a.got(null, away()); return; }
         request(method, params, (r, p) -> {
             if (r != null && r.optJSONObject("model") != null) model = Model.from(r.optJSONObject("model"));
+            // Another service has other models, and so may another key.
+            if (r != null && (method.equals("key.save") || method.equals("provider.use"))) offered = null;
             if (r != null && method.equals("signin.out")) {
                 signIn = null;
                 if (model.provider.equals("codex")) model.ready = false;
@@ -682,13 +687,13 @@ public final class Chelus implements Link.Ear {
         link.write(json("id", id, "method", method, "params", params).toString());
     }
 
-    static JSONObject json(Object... pairs) {
+    public static JSONObject json(Object... pairs) {
         JSONObject o = new JSONObject();
         for (int i = 0; i + 1 < pairs.length; i += 2) put(o, (String) pairs[i], pairs[i + 1]);
         return o;
     }
 
-    static void put(JSONObject o, String key, Object value) {
+    public static void put(JSONObject o, String key, Object value) {
         try {
             o.put(key, value);
         } catch (JSONException e) {

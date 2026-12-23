@@ -27,9 +27,11 @@ public final class Models {
     public final String provider;
     public final List<One> all = new ArrayList<>();
 
-    Models(String provider, JSONObject answer) {
+    Models(String provider, JSONObject answer) { this(provider, answer.optJSONArray("models")); }
+
+    /** Also takes the {@code list} of {@code key.check}. */
+    public Models(String provider, JSONArray list) {
         this.provider = provider;
-        JSONArray list = answer.optJSONArray("models");
         for (int i = 0; list != null && i < list.length(); i++) {
             JSONObject m = list.optJSONObject(i);
             if (m == null || m.optString("id").isEmpty()) continue;
@@ -38,6 +40,22 @@ public final class Models {
             for (int j = 0; r != null && j < r.length(); j++) levels.add(r.optString(j));
             all.add(new One(m.optString("id"), m.optString("name", m.optString("id")), levels));
         }
+    }
+
+    /**
+     * The ones with every word of the search in their name or id. Services with many makers list
+     * hundreds, so there has to be a way to get to one.
+     */
+    public List<One> like(String search) {
+        String[] words = search.trim().toLowerCase(Locale.ROOT).split("\\s+");
+        List<One> out = new ArrayList<>();
+        for (One m : all) {
+            String in = (m.name + " " + m.id).toLowerCase(Locale.ROOT);
+            boolean has = true;
+            for (String w : words) has &= in.contains(w);
+            if (has) out.add(m);
+        }
+        return out;
     }
 
     private One find(String id) {

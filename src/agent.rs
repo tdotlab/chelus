@@ -932,7 +932,13 @@ impl<'a> Agent<'a> {
             on_event(kind, &format!("attempt {attempt}/{max_r} failed: {err}; retrying in {wait:.0}s"));
         };
         let (Some(observer), Some(cancel)) = (self.observer.as_mut(), self.cancel_flag.clone()) else {
-            return self.client.chat(self.s, self.api_key, msgs, schemas, max_tokens, &mut on_retry);
+            let (client, set, key) = (self.client, self.s, self.api_key);
+            // Nobody watches the reply being written, but a stop still ends it at once.
+            if let Some(cancel) = self.cancel_flag.as_deref().filter(|_| crate::wires::of(set).is_some()) {
+                let mut quiet = Live { cancel, on_delta: &mut |_| {}, on_wait: &mut |_, _, _, _| {} };
+                return client.chat_with(set, key, msgs, schemas, max_tokens, &mut on_retry, Some(&mut quiet));
+            }
+            return client.chat(set, key, msgs, schemas, max_tokens, &mut on_retry);
         };
         let observer = std::cell::RefCell::new(observer);
         let part = self.part;
@@ -1042,7 +1048,13 @@ impl<'a> Agent<'a> {
                 if is_repetition_dominated(&content) {
                     return Ok(self.end_turn(turn, REPETITION_FINAL));
                 }
-                if !content.trim().is_empty() {
+                if content.trim().is_empty() {
+                    // It thought until the room was used up: the same again needs more of it.
+                    let bigger = self.boosted_cap(continuations + 1);
+                    if bigger > cap.unwrap_or(self.s.max_tokens) {
+                        cap = Some(bigger);
+                    }
+                } else {
                     let mut sc = msg.clone();
                     if let Some(o) = sc.as_object_mut() {
                         o.insert("_scaffold".to_string(), Value::Bool(true));

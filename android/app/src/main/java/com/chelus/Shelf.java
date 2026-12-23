@@ -2,7 +2,9 @@ package com.chelus;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -50,7 +52,8 @@ final class Shelf extends FrameLayout {
     private final Runnable closed;
     private final TextView title;
     private final ScrollView scroll;
-    private final LinearLayout list;
+    /** Where the next line goes. */
+    private LinearLayout list;
     private final List<Open> stack = new ArrayList<>();
     /** Goes up whenever another page takes the screen, so a late answer knows to stay quiet. */
     private int drawn;
@@ -92,7 +95,7 @@ final class Shelf extends FrameLayout {
     /** Starts over with this page, as when the sidebar picks a place. */
     void open(String name, Page page) {
         stack.clear();
-        getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
+        hideKeyboard();
         stack.add(new Open(name, page));
         draw();
         setVisibility(VISIBLE);
@@ -123,6 +126,7 @@ final class Shelf extends FrameLayout {
 
     void close() {
         if (stack.isEmpty()) return;
+        hideKeyboard();
         stack.clear();
         drawn++;
         setVisibility(GONE);
@@ -149,6 +153,53 @@ final class Shelf extends FrameLayout {
 
     void clear() { list.removeAllViews(); }
 
+    /** An empty place at this point of the page, to fill or change later. */
+    LinearLayout slot() {
+        LinearLayout l = new LinearLayout(getContext());
+        l.setOrientation(LinearLayout.VERTICAL);
+        list.addView(l, new LinearLayout.LayoutParams(FULL, WRAP));
+        return l;
+    }
+
+    /** Whatever is drawn meanwhile goes in that place, instead of what it held. */
+    void into(LinearLayout slot, Runnable draw) {
+        LinearLayout was = list;
+        slot.removeAllViews();
+        list = slot;
+        try {
+            draw.run();
+        } finally {
+            list = was;
+        }
+    }
+
+    /** One line in that place, such as how something went. */
+    void say(LinearLayout slot, String words) {
+        into(slot, () -> { if (!words.isEmpty()) note(words); });
+        if (!words.isEmpty()) slot.announceForAccessibility(words);
+    }
+
+    void typed(EditText in, Runnable then) {
+        in.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int n) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int n) {}
+            @Override public void afterTextChanged(Editable s) { then.run(); }
+        });
+    }
+
+    void hideKeyboard() {
+        getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
+    }
+
+    /** The thing this page is for. */
+    void mainButton(String name, Runnable tap) {
+        TextView t = look.mainButton(name);
+        t.setOnClickListener(v -> tap.run());
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(FULL, WRAP);
+        l.setMargins(look.px(2), look.px(8), look.px(2), 0);
+        list.addView(t, l);
+    }
+
     /** Draws this page again if it's the one on top. */
     void redraw(Page page) {
         if (!stack.isEmpty() && stack.get(stack.size() - 1).page == page) draw();
@@ -159,7 +210,8 @@ final class Shelf extends FrameLayout {
         EditText e = new EditText(getContext());
         e.setSaveEnabled(false);
         e.setInputType(type);
-        e.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        e.setTypeface(Look.SANS); // A password type picks a typewriter face.
+        e.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         e.setHint(hint);
         e.setText(already);
         e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);

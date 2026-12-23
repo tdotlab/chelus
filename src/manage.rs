@@ -1034,7 +1034,7 @@ pub fn render_status(s: &Settings) -> String {
         String::new(),
         "Model & Auth:".to_string(),
         format!("  profile:    {}", s.profile),
-        format!("  provider:   {} ({})", s.provider, s.base_url),
+        format!("  provider:   {} ({})", crate::providers::label(s), s.base_url),
         format!("  model:      {}", s.model),
         format!(
             "  reasoning:  {}",

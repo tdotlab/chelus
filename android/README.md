@@ -7,13 +7,15 @@ carries.
 
 **Where it stands:** the app runs Chelus itself. `chelus app` ships inside the APK and talks to the
 screen over a pipe ([`docs/APP_PROTOCOL.md`](../docs/APP_PROTOCOL.md)), so chat, approvals, stop,
-history and search are real, and you connect a model in the app (ChatGPT sign-in or an API key). The
+history and search are real. You connect a model in the app: an API key for any of the services Chelus
+knows (OpenRouter, Anthropic, OpenAI, Google and more), another service by its address, or a ChatGPT
+sign-in. The app draws that list from what Chelus tells it, so a new service needs no change here. The
 terminal and Files share the same home folder and programs as chat. What has run on a real phone is
 in [`docs/STATUS.md`](../docs/STATUS.md).
 
 Not built: waking the phone for scheduled jobs (they run only while Chelus is open and the phone is
 awake), approval notifications, the storage and package screens, editing or deleting memory, notes,
-skills and jobs from their pages, loading more than the last 30 turns of a conversation, a lasting
+skills and jobs from their pages, loading more than the last 100 turns of a conversation, a lasting
 signing key, and upgrading the packages of the Linux base when the app updates.
 
 ## Get a test build
@@ -50,12 +52,13 @@ To also run the tests that drive a real Chelus, build one for your machine (`car
 
 - `link/`: everything that talks to Chelus, with no Android in it, so it's tested on a plain JVM.
   `Link` is the pipe and `ProcessLink` the real one, to `chelus app`; `Chelus` is the requests and
-  events, `Conversation` what a chat looks like on screen. Tests use `StandIn`, a scripted other end.
+  events, `Conversation` what a chat looks like on screen, `Services` who can run the model and `Models`
+  what they offer. Tests use `StandIn`, a scripted other end.
 - `ui/`: colors and type (`Look`), the avatar (`AvatarState` decides, `Avatar` draws), the head that
   looks over the approval panel (`Peek`), Markdown (`Markdown`, `Prose`).
 - `MainActivity` is the only screen. `Header` stays put while chat and terminal trade places.
   `Transcript`, `AskPanel` and `Composer` (with the model and its reasoning) are the chat; `Drawer` is the sidebar; `Shelf` holds the
-  pages it opens (`Files`, `ModelPages` for signing in and picking a model, and `Library` for memory,
+  pages it opens (`Files`, `ModelPages` for keys, signing in and picking a model, and `Library` for memory,
   notes, skills and jobs); `Inside` is the page behind the avatar; `Sheet` is the menus.
 - `App` starts Chelus once the Linux base is unpacked, and tells it when the network changes. `Keep` is the foreground service that holds
   the phone awake while Chelus works.

@@ -6,54 +6,57 @@ import android.content.Intent;
 import android.net.Uri;
 import android.text.InputType;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import com.chelus.link.Chelus;
 import com.chelus.link.Models;
-import com.chelus.ui.Look;
+import com.chelus.link.Services;
 import com.chelus.ui.Prose;
 
-import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Where Chelus gets its thinking from: a ChatGPT sign-in or an API key, and which model. A key is
- * typed here, sent down the pipe and forgotten; it is never kept or logged by the app.
+ * Where Chelus gets its thinking from: an API key for one of the services it knows, a ChatGPT
+ * sign-in or an address, and which model. A key is typed here, sent down the pipe and forgotten; it
+ * is never kept or logged by the app.
  */
 final class ModelPages {
 
+    /** More rows than this help nobody, and slow phones draw them slowly. The search has the rest. */
+    private static final int SHOWN = 80;
+    private static final int SEARCH_FROM = 12;
+    private static final int SECRET = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+    private static final int ADDRESS = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+    private static final int NAME = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+
     private final Context c;
-    private final Look look;
     private final Chelus chelus;
     private final Shelf shelf;
 
     private final Shelf.Page home = this::home;
     private final Shelf.Page signIn = this::signInPage;
-    private final Shelf.Page keys = this::keyPage;
     private String signInError = "";
     /** What the sign-in page last showed, so it is only redrawn when that changes. */
     private String shown = "";
+    /** As last listed, so that coming back to the page doesn't show it empty first. */
+    private List<Services.One> services = new ArrayList<>();
 
-    private boolean compatible;
-    private String key = "", address = "", model = "";
-    /** A line under the key form: progress, or why it didn't work. */
-    private String said = "";
-    private JSONArray offered;
-    private boolean busy;
-    private EditText keyBox, addressBox, modelBox;
-
-    ModelPages(Context c, Look look, Chelus chelus, Shelf shelf) {
+    ModelPages(Context c, Chelus chelus, Shelf shelf) {
         this.c = c;
-        this.look = look;
         this.chelus = chelus;
         this.shelf = shelf;
     }
 
     /** The first of these pages, for the sidebar's shelf. */
     Shelf.Page home() { return home; }
+
+    /** Straight to the list of models of the service in use. */
+    Shelf.Page list() { return this::models; }
 
     /** Something changed on Chelus's side. */
     void changed() {
@@ -65,7 +68,7 @@ final class ModelPages {
 
     private String state() {
         Chelus.SignIn s = chelus.signIn;
-        return chelus.connected + " " + chelus.model.ready + " " + chelus.model.name + " "
+        return chelus.connected + " " + chelus.model.ready + " " + chelus.model.provider + " " + chelus.model.name + " "
                 + (s == null ? "" : s.code + s.state) + signInError;
     }
 
@@ -77,21 +80,24 @@ final class ModelPages {
         }
         Chelus.Model m = chelus.model;
         if (m.ready) {
-            on.heading(m.name, "Through " + through(m.provider) + (m.reasoning.isEmpty() ? ""
-                    : ", reasoning " + Models.level(m.provider, m.reasoning).toLowerCase(java.util.Locale.ROOT)));
+            on.heading(m.name, "Through " + m.service + (m.reasoning.isEmpty() ? ""
+                    : ", reasoning " + Models.level(m.provider, m.reasoning).toLowerCase(Locale.ROOT)));
             on.button("Choose model or reasoning", () -> on.push("Model", this::models));
         } else {
             on.note("No model yet. Chelus needs one to answer.");
         }
-        on.heading("Connect", "");
-        on.row(0, "ChatGPT", "Sign in with your account. No API key.", () -> {
-            if (chelus.signIn == null || !chelus.signIn.waiting()) askForCode();
-            on.push("Sign in", signIn);
-        });
-        on.row(0, "API key", "DeepSeek, or anything that speaks the OpenAI way.", () -> {
-            said = "";
-            offered = null;
-            on.push("API key", keys);
+        on.heading(m.ready ? "Use another service" : "Pick who runs it", "");
+        LinearLayout rows = on.slot();
+        draw(on, rows);
+        int ticket = on.ticket();
+        chelus.call("provider.list", new JSONObject(), (r, p) -> {
+            if (on.stale(ticket)) return;
+            if (r == null) {
+                on.say(rows, p.message);
+                return;
+            }
+            services = Services.from(r);
+            draw(on, rows);
         });
         if (m.ready && m.provider.equals("codex")) {
             on.button("Sign out of ChatGPT", () -> chelus.call("signin.out", new JSONObject(), (r, p) -> {
@@ -101,10 +107,46 @@ final class ModelPages {
         }
     }
 
-    private static String through(String provider) {
-        if (provider.equals("codex")) return "your ChatGPT account";
-        if (provider.equals("deepseek")) return "DeepSeek";
-        return "your own service";
+    private void draw(Shelf on, LinearLayout rows) {
+        on.into(rows, () -> {
+            for (Services.One s : services) on.row(0, s.name, s.under(), () -> on.push(s.name, service(s)));
+        });
+    }
+
+    /** What a tap on a service opens. */
+    private Shelf.Page service(Services.One s) {
+        if (!s.kind.equals("signin")) return keyPage(s);
+        if (s.ready && !s.active) return useOrRenew(s);
+        if (chelus.signIn == null || !chelus.signIn.waiting()) askForCode();
+        return signIn;
+    }
+
+    /** Signed in from before, while another service is in use. */
+    private Shelf.Page useOrRenew(Services.One s) {
+        return on -> {
+            on.note("You're signed in already.");
+            LinearLayout under = on.slot();
+            on.mainButton("Use " + s.name, () -> use(on, s, under));
+            on.button("Sign in again", () -> {
+                askForCode();
+                on.swap(s.name, signIn);
+            });
+        };
+    }
+
+    private void use(Shelf on, Services.One s, LinearLayout under) {
+        int ticket = on.ticket();
+        chelus.call("provider.use", Chelus.json("provider", s.id), (r, p) -> {
+            if (on.stale(ticket)) return;
+            if (r == null) on.say(under, p.message);
+            else settled(on);
+        });
+    }
+
+    private void settled(Shelf on) {
+        toast("Using " + chelus.model.name);
+        // From the first run there is nothing to go back to but the chat.
+        on.close();
     }
 
     // ---- ChatGPT
@@ -161,105 +203,72 @@ final class ModelPages {
         }
     }
 
-    // ---- API keys
+    // ---- With a key
 
-    private void keyPage(Shelf on) {
-        on.row(0, (compatible ? "\u25cb  " : "\u25cf  ") + "DeepSeek", "", () -> pick(on, false));
-        on.row(0, (compatible ? "\u25cf  " : "\u25cb  ") + "OpenAI-compatible", "", () -> pick(on, true));
-        keyBox = on.field("API key", key, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        addressBox = modelBox = null;
-        if (compatible) {
-            addressBox = on.field("Address, https://api.openai.com/v1", address,
-                    InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-            modelBox = on.field("Model name", model, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        }
-        on.button(busy ? "Checking\u2026" : "Check and save", () -> check(on));
-        if (!said.isEmpty()) on.note(said);
-        for (int i = 0; offered != null && i < offered.length() && i < 100; i++) {
-            String name = offered.optString(i);
-            on.row(0, name, "", () -> {
-                keep();
-                model = name;
-                save(on);
+    private Shelf.Page keyPage(Services.One s) {
+        boolean own = s.kind.equals("address");
+        return on -> {
+            LinearLayout top = on.slot();
+            if (s.ready && !s.active) {
+                on.into(top, () -> {
+                    on.note("Its key is saved already.");
+                    LinearLayout under = on.slot();
+                    on.mainButton("Use " + s.name, () -> use(on, s, under));
+                    on.heading("Or with a new key", "");
+                });
+            }
+            EditText address = own ? on.field("Address, like https://example.com/v1", s.address, ADDRESS) : null;
+            EditText key = on.field(own ? "API key, if it wants one" : "API key", "", SECRET);
+            LinearLayout under = on.slot();
+            on.mainButton("Check the key", () -> {
+                String k = key.getText().toString().trim(), at = own ? address.getText().toString().trim() : "";
+                if (own ? at.isEmpty() : k.isEmpty()) {
+                    on.say(under, own ? "Type the address first." : "Paste a key first.");
+                    return;
+                }
+                on.say(under, "Checking\u2026");
+                JSONObject form = Chelus.json("provider", s.id, "key", k);
+                if (own) Chelus.put(form, "base_url", at);
+                int ticket = on.ticket();
+                chelus.call("key.check", form, (r, p) -> {
+                    if (on.stale(ticket)) return;
+                    if (r == null) {
+                        on.say(under, p.message);
+                        return;
+                    }
+                    on.say(under, "");
+                    on.hideKeyboard();
+                    String went = r.optBoolean("checked") ? "The key works. Pick a model."
+                            : "This service can't check a key for free, so your first message will. Pick a model.";
+                    Models list = new Models(s.id, r.optJSONArray("list"));
+                    on.push("Pick a model", next -> pick(next, list, "", went, (id, no) -> save(next, form, id, no)));
+                });
             });
-        }
+            if (!s.keyPage.isEmpty()) on.button("Get a key", () -> browse(s.keyPage));
+            on.note("The key stays on this phone, in Chelus's own files, and goes only to "
+                    + (own ? "that address." : s.name + "."));
+        };
     }
 
-    private void keep() {
-        if (keyBox != null) key = keyBox.getText().toString().trim();
-        if (addressBox != null) address = addressBox.getText().toString().trim();
-        if (modelBox != null) model = modelBox.getText().toString().trim();
-    }
-
-    private void pick(Shelf on, boolean other) {
-        keep();
-        compatible = other;
-        offered = null;
-        said = "";
-        on.swap("API key", keys);
-    }
-
-    private JSONObject form() {
-        JSONObject o = new JSONObject();
-        try {
-            o.put("provider", compatible ? "openai" : "deepseek");
-            o.put("key", key);
-            if (compatible && !address.isEmpty()) o.put("base_url", address);
-            if (compatible && !model.isEmpty()) o.put("model", model);
-        } catch (JSONException e) {
-            throw new IllegalStateException(e);
-        }
-        return o;
-    }
-
-    private void check(Shelf on) {
-        if (busy) return;
-        keep();
-        offered = null;
-        if (key.isEmpty()) {
-            said = "Paste a key first.";
-            on.swap("API key", keys);
-            return;
-        }
-        busy = true;
-        said = "";
-        on.swap("API key", keys);
+    private void save(Shelf on, JSONObject form, String model, No no) {
         int ticket = on.ticket();
-        chelus.call("key.check", form(), (r, p) -> {
-            busy = false;
+        Chelus.put(form, "model", model);
+        chelus.call("key.save", form, (r, p) -> {
             if (on.stale(ticket)) return;
-            if (r == null) {
-                said = p.message;
-                on.swap("API key", keys);
-            } else if (compatible && model.isEmpty()) {
-                offered = r.optJSONArray("models");
-                said = offered == null || offered.length() == 0 ? "The key works. Type the model's name and save again."
-                        : "The key works. Pick a model.";
-                on.swap("API key", keys);
-            } else {
-                save(on);
-            }
-        });
-    }
-
-    private void save(Shelf on) {
-        int ticket = on.ticket();
-        chelus.call("key.save", form(), (r, p) -> {
-            if (on.stale(ticket)) return;
-            if (r == null) {
-                said = p.message;
-                on.swap("API key", keys);
-                return;
-            }
-            key = said = "";
-            offered = null;
-            keyBox = null;
-            toast("Saved. Using " + chelus.model.name + ".");
-            on.back();
+            if (r == null) no.because(p.message);
+            else settled(on);
         });
     }
 
     // ---- Which model
+
+    private interface No {
+        void because(String message);
+    }
+
+    private interface Picked {
+        void model(String id, No no);
+    }
 
     private void models(Shelf on) {
         on.note("Asking for the list\u2026");
@@ -284,9 +293,32 @@ final class ModelPages {
             }
         }
         on.heading("Model", "");
-        for (Models.One m : offered.all.subList(0, Math.min(200, offered.all.size()))) {
-            on.row(0, dot(m.id.equals(now.name)) + m.name, "", () -> set(on, m.id, null));
-        }
+        pick(on, offered, now.name, "", (id, no) -> set(on, id, null));
+    }
+
+    /** The list, with a search when it's long, and a way to type a name that isn't in it. */
+    private void pick(Shelf on, Models list, String now, String says, Picked to) {
+        if (!says.isEmpty()) on.note(says);
+        LinearLayout under = on.slot();
+        No no = why -> on.say(under, why);
+        boolean few = list.all.size() < SEARCH_FROM;
+        EditText find = on.field(list.all.isEmpty() ? "Name of the model" : few ? "Or type a name" : "Search " + list.all.size() + " models", "", NAME);
+        LinearLayout rows = on.slot();
+        Runnable draw = () -> on.into(rows, () -> {
+            String q = find.getText().toString().trim();
+            List<Models.One> hits = list.like(q);
+            boolean exact = false;
+            for (int i = 0; i < hits.size(); i++) {
+                Models.One m = hits.get(i);
+                exact |= m.id.equals(q);
+                if (i < SHOWN) on.row(0, dot(m.id.equals(now)) + m.name, m.name.equals(m.id) ? "" : m.id, () -> to.model(m.id, no));
+            }
+            if (hits.size() > SHOWN) on.note("And " + (hits.size() - SHOWN) + " more. Type to narrow it down.");
+            // Services take names they don't list, such as one that came out today.
+            if (!q.isEmpty() && !exact && q.indexOf(' ') < 0) on.button("Use \u201c" + q + "\u201d", () -> to.model(q, no));
+        });
+        on.typed(find, draw);
+        draw.run();
     }
 
     private static String dot(boolean on) { return on ? "\u25cf  " : "\u25cb  "; }
@@ -296,6 +328,14 @@ final class ModelPages {
             if (p != null) toast(p.message);
             else on.swap("Model", this::listed);
         });
+    }
+
+    private void browse(String url) {
+        try {
+            c.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException e) {
+            toast("This phone has no browser. The page is " + url);
+        }
     }
 
     private void toast(String words) { Toast.makeText(c, words, Toast.LENGTH_SHORT).show(); }

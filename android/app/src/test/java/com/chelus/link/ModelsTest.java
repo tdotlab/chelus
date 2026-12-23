@@ -30,6 +30,32 @@ public class ModelsTest {
     }
 
     @Test
+    public void aLongListCanBeSearched() throws JSONException {
+        Models m = new Models("openrouter", new JSONObject("{'l':[{'id':'anthropic/claude-x','name':'Anthropic: Claude X'},"
+                + "{'id':'openai/gpt-x','name':'OpenAI: GPT X'},{'id':'openai/gpt-x-mini','name':'OpenAI: GPT X Mini'}]}").optJSONArray("l"));
+        assertEquals(3, m.like("  ").size());
+        assertEquals(2, m.like("gpt").size());
+        assertEquals("openai/gpt-x-mini", m.like("Mini openai").get(0).id);
+        assertEquals("anthropic/claude-x", m.like("anthropic/cl").get(0).id);
+        assertTrue(m.like("nothing like it").isEmpty());
+        assertTrue(new Models("custom", (org.json.JSONArray) null).like("x").isEmpty());
+    }
+
+    @Test
+    public void theServicesComeFromChelusAndUnknownKindsStayOut() throws JSONException {
+        java.util.List<Services.One> all = Services.from(new JSONObject("{'providers':["
+                + "{'id':'openrouter','name':'OpenRouter','note':'One key','kind':'key','key_url':'https://openrouter.ai/settings/keys','ready':true},"
+                + "{'id':'codex','name':'ChatGPT','note':'No key','kind':'signin','ready':true,'active':true},"
+                + "{'id':'custom','name':'Another service','kind':'address','base_url':'https://a.example/v1','key_url':'javascript:x'},"
+                + "{'id':'later','kind':'telepathy'},{'name':'no id','kind':'key'},3]}"));
+        assertEquals(3, all.size());
+        assertEquals("Its key is saved", all.get(0).under());
+        assertEquals("In use", all.get(1).under());
+        assertEquals("https://a.example/v1", all.get(2).address);
+        assertEquals("", all.get(2).keyPage);
+    }
+
+    @Test
     public void theLabelSaysTheModelAndItsReasoning() throws JSONException {
         Models list = new Models("codex", new JSONObject(LIST));
         assertEquals("gpt-6-luna \u00b7 Medium", Models.label(using("codex", "gpt-6-luna", "medium"), null));

@@ -2,9 +2,6 @@
 from html import escape
 
 
-REPO = 'https://github.com/tdotlab/chelus'
-
-
 def code(text: str, language: str = 'sh') -> str:
     return f'<div class="code-block"><span class="code-language">{language}</span><button type="button" class="copy-button" aria-label="Copy code" data-copy hidden><img src="{{{{base}}}}assets/icons/copy.svg" alt="" width="18" height="18"></button><pre><code>{escape(text.strip())}</code></pre><span class="copy-status" role="status" aria-live="polite"></span></div>'
 
@@ -14,171 +11,166 @@ def page(title, heading, intro, body, kicker='THE CHELUS GUIDE'):
 
 
 PAGES = {
-    'start': page('Get started', 'A small beginning.', 'Install Chelus in Termux or on Linux, connect a model, and have your first conversation.', r'''
+    'start': page('Get started', 'A small beginning.', 'From a fresh Termux session to your first conversation. No pip install required.', r'''
 <h2 id="requirements">What you’ll need</h2>
-<ul><li><a href="https://termux.dev/">Termux</a> on Android, or a Linux machine.</li><li>A ChatGPT account, a DeepSeek API key, or a key for any OpenAI-compatible API. Inference is remote and your provider’s terms and prices apply.</li><li>Time for one compile. There are no prebuilt releases yet.</li></ul>
-<p>Other devices have their own pages: a <a href="{{base}}guide/kindle/">jailbroken Kindle</a>, or the <a href="{{base}}guide/android-app/">Android app</a>.</p>
-<h2 id="install">Install</h2>
-<p>The install script adds missing build tools (Termux and Debian/Ubuntu), builds from <code>main</code>, installs <code>chelus</code>, and starts setup on a fresh install:</p>
-''' + code('curl -fsSL https://raw.githubusercontent.com/tdotlab/chelus/main/install.sh | bash') + r'''
-<p>Prefer to read before you run? So you should. With Rust and a C compiler already installed, the same thing by hand:</p>
-''' + code('git clone https://github.com/tdotlab/chelus.git ~/chelus\ncd ~/chelus\ncargo build --release --locked\nmkdir -p ~/.local/bin\ninstall -m 755 target/release/chelus ~/.local/bin/chelus   # $PREFIX/bin/chelus on Termux') + r'''
-<h2 id="connect">Connect a model</h2>
-<p>Running <code>chelus</code> for the first time walks you through it; <code>chelus setup</code> reopens the menu.</p>
-<p><strong>ChatGPT, no API key.</strong> This prints a web address and a short code. Open the address on any device, enter the code, and you’re signed in.</p>
-''' + code('chelus login') + r'''
-<p><strong>DeepSeek or another API.</strong> Setup asks for the key with hidden input and stores it in a file only you can read. You can also set <code>DEEPSEEK_API_KEY</code> in the environment. For an OpenAI-compatible service such as OpenRouter or Groq:</p>
+<ul><li><a href="https://termux.dev/">Termux</a> and Python 3.11 or newer.</li><li>Git, to download the source.</li><li>An API key and an internet connection for inference: DeepSeek by default, or any OpenAI-compatible service. API usage is billed by your provider.</li></ul>
+<p>The demonstrated device is a Samsung Galaxy A10e running Android 11 and 32-bit Termux. Other environments are a portability goal, not a tested support matrix. Node.js is not required.</p>
+<h2 id="install">Install in Termux</h2>
+<p>If Python and Git aren’t installed yet, add them through Termux’s package manager:</p>
+''' + code('pkg update\npkg install python git') + r'''
+<p>Then clone Chelus and put its launcher on your path:</p>
+''' + code('git clone https://github.com/ClankClub/chelus.git ~/chelus\nln -sf ~/chelus/chelus.sh "$PREFIX/bin/chelus"') + r'''
+<h2 id="api-key">Add your API key</h2>
+<p>In your Termux shell, store your DeepSeek key in a file readable only by you. The <code>read</code> command waits for your paste; press Enter afterward. Your input stays hidden.</p>
+''' + code('mkdir -p ~/.config/chelus && chmod 700 ~/.config/chelus\nread -rs DK\n(umask 077; printf \'%s\' "$DK" > ~/.config/chelus/deepseek.key); unset DK') + r'''
+<p>Alternatively, set <code>DEEPSEEK_API_KEY</code> in the environment. It takes precedence over the saved key file. Never put a key in a project file, chat message, or Git commit.</p>
+<h2 id="other-models">Or use another model</h2>
+<p>Any OpenAI-compatible API works: OpenRouter, Groq, or a <code>llama-server</code> on your own network. Put this in <code>~/.config/chelus/config.toml</code>, and save that provider’s key the same way under the file name you choose:</p>
 ''' + code('provider = "openai"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "openai/gpt-oss-20b"\napi_key_env = "OPENROUTER_API_KEY"   # read first\napi_key_file = "openrouter.key"      # then this file in ~/.config/chelus', 'toml') + r'''
-<p>Never put a key in a project file, a chat message or a commit.</p>
+<p>Smaller models are cheaper and less careful. On the project’s test bench, GPT-OSS 20B cost about a twenty-fifth as much as DeepSeek Flash, and more often skipped tools or claimed edits it never made.</p>
+<p>Experimental: with <code>profile = "local"</code>, Chelus talks to a tiny model running on the phone itself through llama.cpp’s <code>llama-server</code>, with five tools and a short prompt. It needs no key and nothing leaves the phone, but a turn takes about a minute and the model makes plenty of mistakes. Setup and measurements are in <a href="https://github.com/ClankClub/chelus/blob/main/docs/LOCAL.md">docs/LOCAL.md</a>.</p>
 <h2 id="first-conversation">Start a conversation</h2>
-''' + code('chelus\nchelus ask "What can you tell me about this device?"\nchelus status') + r'''
-<p>Try “Remember that I keep my projects in ~/projects.” Then type <code>/new</code> and ask where your projects are. Memory carries across conversations.</p>
+''' + code('chelus') + r'''
+<p>Try: “Remember that I keep my projects in ~/projects.” Start a new conversation with <code>/new</code> and ask where your projects live. Owner memory carries across conversations.</p>
+<p>For a single reply from the terminal:</p>
+''' + code('chelus ask "What can you help me do on this phone?"') + r'''
+<p>For the battery tool, you’ll also need the Termux <code>termux-api</code> package and the Termux:API Android app. They’re optional for normal chat.</p>
 <h2 id="next">Make it useful</h2>
-<div class="next-links"><a href="{{base}}guide/telegram/">Connect Telegram <span>Reach the device from a private chat.</span></a><a href="{{base}}guide/notes/">Start a notes folder <span>Linked Markdown notes the agent searches and keeps up to date.</span></a><a href="{{base}}guide/memory-and-skills/">Teach it your workflow <span>Keep context and turn procedures into readable skills.</span></a><a href="{{base}}guide/tools-and-approvals/">Understand approvals <span>See what Chelus can run, and what needs your say-so.</span></a></div>
+<div class="next-links"><a href="{{base}}guide/telegram/">Connect Telegram <span>Talk to your on-phone agent from a private chat.</span></a><a href="{{base}}guide/notes/">Start a notes folder <span>Linked Markdown notes the agent searches and keeps up to date.</span></a><a href="{{base}}guide/memory-and-skills/">Teach it your workflow <span>Keep context and turn procedures into readable skills.</span></a><a href="{{base}}guide/tools-and-approvals/">Understand approvals <span>See what Chelus can run, and what requires your say-so.</span></a></div>
 <h2 id="troubleshooting">If something gets stuck</h2>
-<p><code>chelus status</code> shows the provider, sign-in and channels. If <code>chelus</code> isn’t found, check that the folder you installed it in is on your <code>PATH</code>. Exit code <code>2</code> is a configuration problem, <code>1</code> a model or API failure. TLS errors usually mean the device’s date and time are wrong.</p>
+<p>Check <code>python --version</code> first. If <code>chelus</code> is not found, rerun the launcher command above. Configuration errors exit with code <code>2</code>; model/API failures exit with code <code>1</code>. Verify your key and network connection without printing your key.</p>
+<p>If DeepSeek is unavailable, Chelus retries with a countdown. Ctrl-C cancels in the terminal; <code>/stop</code> cancels Telegram retries. Read the <a href="{{base}}reference/#limits">current limits</a> before relying on unattended tasks.</p>
 ''', 'GET STARTED'),
-    'guide': page('Guide', 'Make it your own.', 'Start with a conversation. Add the pieces that make Chelus useful where you put it.', r'''
-<h2 id="devices">Pick your device</h2>
-<div class="guide-links"><a href="{{base}}start/"><span class="eyebrow">TERMUX &amp; LINUX</span><h3>Get started</h3><p>Build it, sign in, talk to it.</p></a><a href="{{base}}guide/kindle/"><span class="eyebrow">E-READER</span><h3>Jailbroken Kindle</h3><p>Cross-build a static binary, copy it over, keep your sign-in across restarts.</p></a><a href="{{base}}guide/android-app/"><span class="eyebrow">ANDROID, NO TERMUX</span><h3>The Android app</h3><p>Chat, avatar and a real terminal in one APK. Young.</p></a></div>
-<h2 id="first-steps">Then add what you need</h2>
-<div class="guide-links"><a href="{{base}}guide/telegram/"><span class="eyebrow">01 / STAY IN TOUCH</span><h3>Telegram</h3><p>Your private bot, separate guest conversations, and keeping the bridge up.</p></a><a href="{{base}}guide/memory-and-skills/"><span class="eyebrow">02 / KEEP THE CONTEXT</span><h3>Memory &amp; skills</h3><p>Remember useful facts and save procedures you can inspect, revise and undo.</p></a><a href="{{base}}guide/notes/"><span class="eyebrow">03 / WRITE IT DOWN</span><h3>Notes</h3><p>A folder of linked Markdown notes the agent searches, files into and keeps tidy.</p></a><a href="{{base}}guide/tools-and-approvals/"><span class="eyebrow">04 / DO THE WORK</span><h3>Tools &amp; approvals</h3><p>Search, edit, fetch and run commands behind an explicit approval.</p></a><a href="{{base}}guide/scheduling/"><span class="eyebrow">05 / COME BACK TO IT</span><h3>Scheduled jobs</h3><p>Run prompts or scripts on a schedule while the Telegram bridge is up.</p></a></div>
+    'guide': page('Guide', 'Make it your own.', 'Start with a conversation. Add the pieces that make Chelus useful to you.', r'''
+<h2 id="first-steps">Choose your next step</h2>
+<div class="guide-links"><a href="{{base}}guide/telegram/"><span class="eyebrow">01 / STAY IN TOUCH</span><h3>Telegram</h3><p>Set up your private bot, keep conversations separate, and understand the bridge.</p></a><a href="{{base}}guide/memory-and-skills/"><span class="eyebrow">02 / KEEP THE CONTEXT</span><h3>Memory &amp; skills</h3><p>Remember useful facts and save procedures you can inspect, revise, and undo.</p></a><a href="{{base}}guide/notes/"><span class="eyebrow">03 / WRITE IT DOWN</span><h3>Notes</h3><p>A folder of linked Markdown notes the agent searches, files into and keeps tidy.</p></a><a href="{{base}}guide/tools-and-approvals/"><span class="eyebrow">04 / DO THE WORK</span><h3>Tools &amp; approvals</h3><p>Search, edit, fetch, and run commands with an explicit approval boundary.</p></a><a href="{{base}}guide/scheduling/"><span class="eyebrow">05 / COME BACK TO IT</span><h3>Scheduled jobs</h3><p>Run prompts or scripts on a schedule while the Telegram bridge is running.</p></a></div>
 <h2 id="mental-model">What runs where</h2>
-<p>The agent loop, tools, history, memory, notes, skills and Telegram bridge run on your device. The model does not: each turn sends context to the provider you chose. Local storage does not mean your prompts stay on the device. The exception is the experimental <a href="https://github.com/tdotlab/chelus/blob/main/docs/LOCAL.md">local profile</a>, which runs a tiny model on the device itself.</p>
+<p>The agent loop, tools, local history, memory, skills, and Telegram bridge run on your device. Chelus sends context to DeepSeek, or the provider you configure, for remote model inference. Local storage does not mean your prompts stay on the phone.</p>
+<p>Additional command-line tools and services can extend the agent. They keep their own requirements: Chelus’s dependency-free Python core does not make an external integration dependency-free.</p>
 <h2 id="terminal">A few terminal essentials</h2>
-''' + code('chelus                    # resume the latest conversation\nchelus chat --new         # start fresh\nchelus sessions           # list conversations\nchelus show 3             # read one\nchelus usage              # token and cache-hit totals\nchelus notes              # recent notes and broken links') + r'''
-<p>In chat, <code>/help</code> lists the commands, <code>/quit</code> leaves, and Ctrl-C cancels a reply. The <a href="{{base}}reference/">reference</a> has commands, defaults, file locations and limits.</p>
+''' + code('chelus                    # resume the latest conversation\nchelus chat --new         # start fresh\nchelus sessions           # list conversations\nchelus show 3             # inspect a conversation\nchelus usage              # token and cache-hit totals\nchelus notes              # recent notes and broken links') + r'''
+<p>In chat, <code>/help</code> lists available commands. <code>/quit</code> ends the terminal chat, and Ctrl-C cancels a reply. A new conversation resets conversation-scoped ordinary tool approvals.</p>
+<h2 id="source">For the curious</h2>
+<p>Read the <a href="{{base}}reference/">reference</a> for commands, configuration defaults, file locations, and limits. The <a href="https://github.com/ClankClub/chelus/blob/main/docs/STATUS.md">project status</a> distinguishes automated coverage from live device verification.</p>
 '''),
-    'guide/kindle': page('Jailbroken Kindle', 'An agent\nin an e-reader.', 'A Kindle has no compiler, no Python and no app store for this. A static binary doesn’t care.', r'''
-<div class="callout"><strong>What has actually happened.</strong><p>On a jailbroken 10th-generation Kindle Basic, the ordinary ARMv7 static build signed in to ChatGPT with the device code and answered a real prompt on the device (<code>gpt-6-luna</code>, 2026-12-22). Surviving a reboot, running tools, Telegram and long sessions have not been tested there.</p></div>
-<h2 id="requirements">What you’ll need</h2>
-<ul><li>A Kindle you have already jailbroken, with SSH access. Jailbreaking is at your own risk and isn’t covered here.</li><li>A computer with <a href="https://rustup.rs/">Rust</a> and <a href="https://ziglang.org/download/">Zig</a>.</li><li>A ChatGPT account or an API key.</li></ul>
-<h2 id="build">Build on your computer</h2>
-''' + code('git clone https://github.com/tdotlab/chelus.git\ncd chelus\nrustup target add armv7-unknown-linux-musleabihf\ncargo install cargo-zigbuild --locked\ncargo zigbuild --release --locked --target armv7-unknown-linux-musleabihf') + r'''
-<p>The result is a single file of about 5 MB with SQLite and TLS root certificates inside. Use Zig as shown: a build made with plain <code>musl-gcc</code> crashed in our tests.</p>
-<h2 id="copy">Copy it over</h2>
-<p>Here <code>kindle</code> is your SSH alias for the device.</p>
-''' + code('ssh kindle \'mkdir -p /var/local/chelus-home\'\nssh kindle \'cat > /var/local/chelus && chmod 755 /var/local/chelus\' \\\n  < target/armv7-unknown-linux-musleabihf/release/chelus') + r'''
-<h2 id="home">Keep your sign-in</h2>
-<p>Root’s home on a Kindle is under <code>/tmp</code>, which lives in RAM. Left alone, your sign-in, settings and history disappear at the next reboot. A two-line wrapper gives Chelus a home that stays:</p>
-''' + code('ssh kindle \'cat > /var/local/chelus-run && chmod 755 /var/local/chelus-run\' <<\'EOF\'\n#!/bin/sh\nHOME=/var/local/chelus-home exec /var/local/chelus "$@"\nEOF') + r'''
-<h2 id="run">Sign in and talk</h2>
-''' + code('ssh -t kindle /var/local/chelus-run login\nssh -t kindle /var/local/chelus-run\nssh kindle \'/var/local/chelus-run ask "What is 17 x 24 + 6?"\'') + r'''
-<p>The sign-in shows a web address and code; approve it on your phone or computer.</p>
-<h2 id="limits">Know the limits</h2>
-<ul><li>The built-in prompt still says Chelus lives in Termux on a phone, so it will tell you it is on a phone.</li><li>A Kindle shell over SSH is usually root. Read each command before you approve it.</li><li>The battery tool needs Termux and won’t work here.</li><li>The Kindle sleeps to save power, and SSH goes with it.</li><li>Showing the conversation on the e-ink screen is not something Chelus does itself.</li></ul>
-''', 'DEVICES'),
-    'guide/android-app': page('Android app', 'One APK.\nNothing else.', 'Chat, an avatar and a real terminal, with Chelus and a trimmed Termux inside. Real, and young.', r'''
-<h2 id="what">What it is</h2>
-<p>Chat is the home screen with Chelus’s avatar above it. A sidebar opens the terminal, your home folder’s files, memory, notes, skills, jobs and past conversations. The app runs the same Chelus binary as everywhere else and talks to it over a pipe, not a network port. Chat and terminal share one home folder and one set of programs. Sign in to ChatGPT or paste an API key inside the app.</p>
-<p>It needs Android 8 or newer. It is built for 64-bit ARM, and for 32-bit phones such as the Galaxy A10e.</p>
-<h2 id="status">Where it stands</h2>
-<div class="callout"><strong>Treat it as a first flight.</strong><p>It builds, and its tests pass on a PC, some of them driving a real Chelus against a pretend model. The version with the real Chelus inside has not been confirmed on a physical phone.</p></div>
-<p>Not built yet: waking the phone for scheduled jobs (they run only while Chelus is open and the phone is awake), approval notifications, storage and package screens, editing memory, notes, skills and jobs from their pages, loading more than the last 30 turns, upgrading the Linux system when the app updates, and a permanent signing key. The avatar has no animation videos yet, so it is a plain circle. Android 12 and later may kill long terminal jobs.</p>
-<h2 id="get">Get a test build</h2>
-<p>Open the <a href="https://github.com/tdotlab/chelus/actions/workflows/android.yml">Android app workflow</a>, pick the newest successful run, and download <code>arm64</code> (nearly every recent phone, about 27 MB) or <code>arm32</code> (about 23 MB) under Artifacts. You need to be signed in to GitHub.</p>
-<p>Test builds are signed with a throwaway key. If Android reports a conflict when you update, you have to remove the old app first, which deletes its data. Don’t keep anything in it that you can’t lose. It targets an older Android API on purpose, so that its own programs can run, and Android will warn you about that when installing.</p>
-<p>To build it yourself, see <a href="https://github.com/tdotlab/chelus/blob/main/android/README.md">android/README.md</a>. The protocol between app and agent is in <a href="https://github.com/tdotlab/chelus/blob/main/docs/APP_PROTOCOL.md">docs/APP_PROTOCOL.md</a>.</p>
-''', 'DEVICES'),
-    'guide/telegram': page('Telegram', 'The device stays home.\nThe conversation doesn’t.', 'A private chat with the agent wherever it runs. The bridge polls Telegram over HTTPS, so there is no public IP or open port to set up.', r'''
+    'guide/telegram': page('Telegram', 'The phone stays home.\nThe conversation doesn’t.', 'A private chat with the agent running in Termux. The bridge polls Telegram over HTTPS; no public IP or open inbound ports required.', r'''
 <h2 id="create-bot">Create your bot</h2>
-<p>In Telegram, use <a href="https://t.me/BotFather">BotFather</a> to create a bot and keep its token private. You’ll also need your numeric Telegram user ID (for example from <code>@userinfobot</code>), which is how Chelus recognises the owner.</p>
-<h2 id="start-bridge">Set up and start</h2>
+<p>In Telegram, use <a href="https://t.me/BotFather">BotFather</a> to create a bot. Keep its token private. You’ll also need your numeric Telegram user ID, which Chelus uses to recognize the owner.</p>
+<h2 id="configure">Save the credentials</h2>
+<p>On the phone, create the configuration directory if needed. Paste the bot token at the hidden-input prompt, then press Enter. Replace <code>123456789</code> with your numeric user ID.</p>
+''' + code('mkdir -p ~/.config/chelus && chmod 700 ~/.config/chelus\nread -rs TG\n(umask 077; printf \'%s\' "$TG" > ~/.config/chelus/telegram.token); unset TG\nprintf \'%s\' 123456789 > ~/.config/chelus/telegram_user_id') + r'''
+<h2 id="start-bridge">Start the bridge</h2>
 ''' + code('chelus telegram') + r'''
-<p>The first time, it asks for the token and your ID, saves them with owner-only permissions, and starts the bridge. <code>chelus setup telegram</code> changes them later. The bridge has to stay running to answer messages and run scheduled jobs.</p>
+<p>Open your bot’s private chat and send a message. The bridge must remain running on the device to answer messages and execute scheduled jobs.</p>
 <h2 id="keep-running">Keep it running</h2>
-''' + code('mkdir -p ~/.local/share/chelus\n(nohup setsid chelus telegram > ~/.local/share/chelus/telegram.log 2>&1 < /dev/null &)') + r'''
-<p>On Android, to start it after a reboot, install Termux:Boot from the same source as Termux, open it once, then from a checkout of the repository:</p>
+<p>To start the bridge after a reboot, install the Termux:Boot app from the same source as Termux and open it once. Then copy the boot script, which takes a wake lock and starts the bridge unless one is already running:</p>
 ''' + code('mkdir -p ~/.termux/boot\ncp ~/chelus/scripts/termux-boot-chelus.sh ~/.termux/boot/start-chelus\nchmod 700 ~/.termux/boot/start-chelus') + r'''
-<div class="callout"><strong>Android can still stop Termux.</strong><p>Exclude it from battery optimisation, and don’t treat a phone as a guaranteed notification service. Days of unattended running have not been logged.</p></div>
-<h2 id="commands">Chat commands</h2>
-<div class="table-scroll"><table><thead><tr><th scope="col">Command</th><th scope="col">Use it to</th></tr></thead><tbody><tr><td><code>/new</code></td><td>Start a fresh conversation.</td></tr><tr><td><code>/stop</code></td><td>Cancel the retry countdown while the model is down.</td></tr><tr><td><code>/memory</code></td><td>Inspect owner memory.</td></tr><tr><td><code>/notes</code>, <code>/note NAME</code></td><td>Recent notes and broken links, or one note.</td></tr><tr><td><code>/learn [what]</code></td><td>Turn a procedure into a skill.</td></tr><tr><td><code>/skills</code>, <code>/pending</code>, <code>/undo NAME</code></td><td>Skills, changes waiting for your OK, and undo.</td></tr><tr><td><code>/approvals</code></td><td>Inspect or revoke tool grants.</td></tr><tr><td><code>/cron</code></td><td>Manage scheduled jobs without the model.</td></tr><tr><td><code>/stats</code></td><td>Toggle the memory, CPU and battery footer.</td></tr><tr><td><code>/help</code></td><td>List the commands.</td></tr></tbody></table></div>
-<p>You can send a photo; a model that accepts images will see it.</p>
+<div class="callout"><strong>Android can still stop Termux.</strong><p>On the Galaxy A10e the bridge was back about two minutes after a reboot, with nobody touching the phone. Days of Doze and memory pressure are another matter. Exclude Termux from battery optimization, and don’t treat a phone as a guaranteed notification service.</p></div>
+<h2 id="commands">Useful chat commands</h2>
+<div class="table-scroll"><table><thead><tr><th>Command</th><th>Use it to</th></tr></thead><tbody><tr><td><code>/new</code></td><td>Start a fresh conversation.</td></tr><tr><td><code>/stop</code></td><td>Cancel the retry countdown while the model is down.</td></tr><tr><td><code>/memory</code></td><td>Inspect persistent owner memory.</td></tr><tr><td><code>/notes</code>, <code>/note NAME</code></td><td>Recent notes and broken links, or one note. <code>/notes check</code> runs the full check.</td></tr><tr><td><code>/learn [what]</code></td><td>Turn a procedure into a skill.</td></tr><tr><td><code>/skills</code>, <code>/pending</code></td><td>Inspect skills, and changes waiting for your approval.</td></tr><tr><td><code>/approvals</code></td><td>Inspect or revoke ordinary tool grants.</td></tr><tr><td><code>/cron</code></td><td>Manage scheduled jobs without the model.</td></tr><tr><td><code>/stats</code></td><td>Toggle the runtime footer.</td></tr><tr><td><code>/help</code></td><td>See the available commands.</td></tr></tbody></table></div>
 <h2 id="guests">Guests stay separate</h2>
-''' + code('chelus telegram guests add USER_ID\nchelus telegram guests list\nchelus telegram guests remove USER_ID') + r'''
-<p>Guests have their own conversations, stay inside the work folder, cannot read memory, notes or skills, and cannot run risky tools. Their requests are billed to your model account. Restart the bridge after changing the list.</p>
+<p>For guest access, put additional numeric user IDs in <code>~/.config/chelus/telegram_guests</code>, one per line, then restart the bridge. Guests have separate conversations, cannot access owner memory, notes or skills, and cannot run risky tools. Guest requests still use your DeepSeek account.</p>
+<p>File access for guests is further confined to the configured work folder. See <a href="{{base}}guide/tools-and-approvals/">tools and approvals</a> for the full boundary.</p>
 '''),
-    'guide/memory-and-skills': page('Memory & skills', 'Keep the useful parts.', 'Memory keeps facts. Skills keep procedures. Both are plain files on your device that you can inspect and manage.', r'''
-<h2 id="memory">Facts across conversations</h2>
-<p>Tell Chelus something worth keeping. It saves it and says what it saved. Edits and removals proposed by the background review wait for your approval.</p>
+    'guide/memory-and-skills': page('Memory & skills', 'Keep the useful parts.', 'Memory saves facts. Skills save procedures. Both live on your device, where you can inspect and manage them.', r'''
+<h2 id="memory">Remember facts across conversations</h2>
+<p>Tell Chelus something worth keeping: your preferred project folder, a working preference, or useful context. It can save owner-only facts directly and tells you what it saved. Proposed changes from background review wait for approval.</p>
 ''' + code('chelus memory\nchelus memory forget user 2') + r'''
-<p>List first, so you forget the right entry. Memory is deliberately small, because it goes into every prompt: people, projects, places and lists belong in <a href="{{base}}guide/notes/">notes</a>. Chelus can also search your past conversations.</p>
-<h2 id="skills">Workflows as skills</h2>
-<p>A skill is a readable <code>SKILL.md</code> procedure, optionally with reference files or scripts. Teach one from instructions, files or what you just did:</p>
+<p>Use <code>/memory</code> in Telegram to inspect the same owner memory. The <code>forget</code> command above removes the specified entry; inspect the list first so you choose the right one.</p>
+<p>Memory is deliberately small. It isn’t a limitless archive: people, projects, places and lists belong in <a href="{{base}}guide/notes/">notes</a>. Where SQLite FTS5 is available, Chelus can also search past conversations for relevant context.</p>
+<h2 id="skills">Turn a workflow into a skill</h2>
+<p>A skill is a readable <code>SKILL.md</code> procedure, optionally with reference files or scripts. Teach a repeatable workflow through instructions, files, or a recent conversation:</p>
 ''' + code('/learn how we prepare a release checklist', 'chat') + r'''
-<p>Saving a skill asks for approval by default. Sixteen starter skills are built into the binary and installed on first run, from finding out what a device can do and keeping programs running to taking notes, searching the web and systematic debugging. Ones you edit or delete stay that way.</p>
-<h2 id="manage">Inspect, approve, undo</h2>
-''' + code('chelus skills\nchelus skills pending\nchelus skills view NAME\nchelus skills history NAME\nchelus skills undo NAME\nchelus skills pin NAME\nchelus skills install-starters   # put starters back') + r'''
-<p>Pinned skills are left alone by automatic curation, which archives unused skills that background review created.</p>
-<h2 id="control">What gets sent</h2>
-<p>Memory, notes and skills can all end up in the context sent to your model provider, so keep secrets out of them. Guests can reach none of the three.</p>
+<p>Skill writes require approval by default. Background review may propose improvements after a conversation; they remain pending until you approve them.</p>
+<p>The repository ships a few starter skills in <code>skills/</code>: recovering from blocked pages, citing sources, searching arXiv, and systematic debugging. They aren’t installed automatically, so a skill you’ve edited is never overwritten. Copy the ones you want:</p>
+''' + code('cp -r ~/chelus/skills/arxiv ~/.local/share/chelus/skills/') + r'''
+<h2 id="manage">Inspect, approve, and undo</h2>
+''' + code('chelus skills\nchelus skills pending\nchelus skills view NAME\nchelus skills history NAME\nchelus skills undo NAME\nchelus skills pin NAME') + r'''
+<p>Replace <code>NAME</code> with a listed skill. <code>undo</code> restores its previous revision. Pinning keeps a skill out of automatic curation. The weekly curator archives unused review-created skills, not skills you created or pinned.</p>
+<h2 id="control">Keep control of what carries forward</h2>
+<p>Owner and guest conversations don’t share history. Guests cannot reach owner memory, notes or skills. All three can become part of the context sent to the model provider, so keep secrets out of them.</p>
+<p>For implementation details, read the source notes on <a href="https://github.com/ClankClub/chelus/blob/main/docs/hermes/memory.md">memory</a> and <a href="https://github.com/ClankClub/chelus/blob/main/docs/hermes/skills.md">skills</a>.</p>
 '''),
     'guide/notes': page('Notes', 'Write it down.\nFind it again.', 'A folder of linked Markdown notes for everything too long for memory: people, projects, places, lists and decisions.', r'''
 <h2 id="format">Plain files you can open anywhere</h2>
-<p>Notes are ordinary <code>.md</code> files with <code>[[wikilinks]]</code>, <code>#tags</code> and YAML frontmatter, the format Obsidian, Markor, Logseq and others read. Open the folder in one of them, or point Chelus at a vault you already keep.</p>
+<p>Notes are ordinary <code>.md</code> files with <code>[[wikilinks]]</code>, <code>#tags</code> and YAML frontmatter, the format Obsidian, Markor, Logseq and others read. Open the folder in any of them, or point Chelus at a vault you already keep. Chelus needs no editor and doesn’t ship one.</p>
 <h2 id="ask">Just ask</h2>
-<p>Mention something worth keeping, or ask what you know. Chelus searches first, adds to the note on that topic, and creates a note only for a new one.</p>
+<p>Mention something worth keeping, or ask what you know. Chelus searches first, adds to the note on that topic, and creates a note only for a new one. Each reply says what changed:</p>
 ''' + code('you     Add the Hokusai print to my wish list.\nchelus  Done.\n        added to the end of Lists/Wish list.', 'chat') + r'''
-<p>Moving or renaming a note rewrites the links to it, and asks first if more than 20 notes would change. Trashing moves a note into the folder’s <code>.trash</code>; nothing is erased.</p>
+<p>It can create, add to, edit, rename and move notes. Moving a note rewrites every link to it across the folder, and a move that touches more than 20 notes asks first. Trashing moves a note into the folder’s <code>.trash</code>. Nothing is erased.</p>
 <h2 id="review">Filed in the background</h2>
-<p>Every ten messages by default, a background review reads the conversation and files what you mentioned in passing. Additions are saved and reported. Edits and rewrites wait under <code>/pending</code> with the diff.</p>
+<p>Every ten messages by default, a background review reads the conversation. Details you mentioned in passing, like a friend’s new job, go into the note about them. Additions are saved at once and reported. Edits and rewrites wait for your approval under <code>/pending</code>, as a card with the diff, and approving one does nothing if you changed the note in the meantime.</p>
 <h2 id="check">Keep the folder tidy</h2>
 ''' + code('chelus notes\nchelus notes --check\nchelus notes "Dana Okafor"') + r'''
-<p>The check lists links that point at nothing, orphaned notes, duplicate names and notes that search can’t read. It changes nothing.</p>
+<p>The check lists links that point at nothing, notes nothing links to, names used by more than one note, and notes search can’t read. It never fixes anything. In Telegram, use <code>/notes</code>, <code>/notes check</code> and <code>/note NAME</code>. The weekly curator sends the check when its findings change.</p>
 <h2 id="where">Where the notes live</h2>
-<p><code>~/.local/share/chelus/notes</code> by default, off limits to the general file tools. The search index is a cache that can be deleted. In a container measurement on x86_64, 2,000 notes indexed in under half a second; a slow phone takes far longer the first time.</p>
-<div class="callout"><strong>Shared storage is a trade.</strong><p>Pointing <code>notes_dir</code> at Android shared storage lets you edit and sync the notes with other apps, which can then also read them. Android can leave Termux able to write there but not list folders; toggling the Storage permission off and on fixes it. This setup hasn’t been verified on a phone.</p></div>
-<p>Turn notes off with <code>notes = false</code>. The design is in <a href="https://github.com/tdotlab/chelus/blob/main/docs/NOTES.md">docs/NOTES.md</a>.</p>
+<p>The folder is <code>~/.local/share/chelus/notes</code> by default, private to Termux and off limits to the general file tools. The search index is a cache in <code>~/.cache/chelus/notes.sqlite3</code>; deleting it loses nothing. On the A10e a 2,000-note folder indexes in about 19 seconds and searches in about 210 milliseconds.</p>
+<div class="callout"><strong>Shared storage is a trade.</strong><p>Setting <code>notes_dir</code> to a folder in shared storage lets you edit notes in Markor or sync them with Syncthing, but other apps can read shared storage too. Android can also leave Termux able to write there but not list folders while Settings shows Storage as allowed. The notes tools say so, and switching Storage to Deny and back to Allow fixes it. This setup hasn’t been verified on a phone yet.</p></div>
+<p>Turn notes off with <code>notes = false</code>. Guests never see them. The design is in <a href="https://github.com/ClankClub/chelus/blob/main/docs/NOTES.md">docs/NOTES.md</a>.</p>
 '''),
-    'guide/tools-and-approvals': page('Tools & approvals', 'Useful tools.\nAn explicit say-so.', 'Chelus works with files, web pages and shell commands. Actions that change things ask first.', r'''
+    'guide/tools-and-approvals': page('Tools & approvals', 'Useful tools.\nAn explicit say-so.', 'Chelus can work with files, web pages, and shell commands. Risky actions ask for approval by default.', r'''
 <h2 id="tools">What the agent can use</h2>
-<div class="table-scroll"><table><thead><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead><tbody><tr><td><code>list_dir</code>, <code>read_file</code>, <code>search_files</code></td><td>Look around and search. No approval.</td></tr><tr><td><code>write_file</code>, <code>edit_file</code></td><td>Write a file or replace text in one. Asks, with a diff for edits.</td></tr><tr><td><code>run_shell</code></td><td>Run a shell command. Asks.</td></tr><tr><td><code>shell_jobs</code></td><td>List background commands, read logs, stop one.</td></tr><tr><td><code>web_fetch</code>, <code>web_search</code></td><td>Read public pages or search the web.</td></tr><tr><td><code>memory</code>, <code>session_search</code></td><td>Keep facts and search past conversations.</td></tr><tr><td><code>notes_search</code>, <code>note_read</code>, <code>note_write</code>, <code>note_edit</code>, <code>note_move</code>, <code>note_trash</code></td><td>The notes folder. Nothing is erased; large moves ask.</td></tr><tr><td><code>skills_list</code>, <code>skill_view</code>, <code>skill_manage</code></td><td>Read and save skills. Saving asks by default.</td></tr><tr><td><code>cron</code></td><td>Scheduled jobs. Changes ask.</td></tr><tr><td><code>battery_status</code></td><td>Battery readings, where Termux:API is installed.</td></tr></tbody></table></div>
-<p>The model picks tools; what works depends on the device and what’s installed on it.</p>
-<h2 id="approvals">Choose the scope</h2>
-<ul><li><strong>Once:</strong> this call only.</li><li><strong>Session:</strong> ordinary risky tools for the rest of this conversation.</li><li><strong>Always:</strong> this exact tool, folder, target and content. A different command asks again.</li></ul>
-<p>“Always” is never a command-prefix or allow-everything grant. Unanswered Telegram requests time out after three minutes.</p>
+<div class="table-scroll"><table><thead><tr><th>Tool</th><th>What it does</th></tr></thead><tbody><tr><td><code>list_dir</code>, <code>read_file</code></td><td>Inspect permitted files; page through longer output.</td></tr><tr><td><code>search_files</code></td><td>Find file names or text by regex, with ripgrep when installed.</td></tr><tr><td><code>write_file</code>, <code>edit_file</code></td><td>Write a file or replace a specific piece of text, with approval.</td></tr><tr><td><code>run_shell</code></td><td>Run a shell command, with approval.</td></tr><tr><td><code>shell_jobs</code></td><td>List background commands, read logs, or stop a run.</td></tr><tr><td><code>web_fetch</code>, <code>web_search</code></td><td>Read public pages or search the web. Owner only.</td></tr><tr><td><code>notes_search</code>, <code>note_read</code>, <code>note_write</code>, <code>note_edit</code>, <code>note_move</code>, <code>note_trash</code></td><td>Search and keep the notes folder. Owner only, no approval; nothing is erased.</td></tr><tr><td><code>battery_status</code></td><td>Read battery information when Termux:API is installed.</td></tr></tbody></table></div>
+<p>You describe the task; the model selects tools. Availability still depends on your device, configuration, and optional packages.</p>
+<h2 id="approvals">Choose the approval scope</h2>
+<ul><li><strong>Allow once:</strong> approve that call only.</li><li><strong>Allow for this conversation:</strong> cover ordinary risky tools in this conversation, including later turns and after a restart. <code>/new</code> asks again.</li><li><strong>Always this action:</strong> remember the exact tool, normalized working directory, target, and effect arguments. A different command or content asks again.</li></ul>
+<p>“Always” is not a command-prefix or execute-everything grant. Denied, unanswered, and allow-once requests save no grant. Skill approvals are separate. Telegram requests time out after three minutes.</p>
 ''' + code('chelus approvals\nchelus approvals revoke ID\nchelus approvals clear') + r'''
+<p>Use <code>/approvals</code> in Telegram. Listings show grant IDs and scope without revealing stored commands or file contents.</p>
 <h2 id="shell">Shell access is not a sandbox</h2>
-<div class="callout"><strong>Approve with the device in mind.</strong><p>An approved command runs with your user’s permissions, which on some devices means root. <code>chelus ask</code> refuses risky tools unless you pass <code>--allow-risky</code>.</p></div>
-<p>The file tools refuse Chelus’s own config and data folders and <code>~/.ssh</code>. Telegram guests are confined to the work folder and cannot run risky tools.</p>
-<h2 id="background">Slower commands</h2>
-<p>A foreground command gets 120 seconds by default. Background commands get up to 30 minutes, three at a time, with a finish notice from the Telegram bridge. They survive a bridge restart, not a reboot.</p>
+<div class="callout"><strong>Approve commands with the device in mind.</strong><p>Approved shell commands run with Termux’s permissions. The file-tool protections are not a shell sandbox. The one-shot <code>chelus ask</code> command refuses risky tools unless you explicitly pass <code>--allow-risky</code>, and does not reuse saved ordinary grants.</p></div>
+<p>File tools protect Chelus’s configuration and data directories and <code>~/.ssh</code>. Guests are additionally confined to <code>workdir</code> and cannot run risky tools.</p>
+<h2 id="background">Let slower commands finish</h2>
+<p>The foreground shell limit defaults to 120 seconds. Slower commands can run in the background for up to 30 minutes, with bounded logs and a finish notice from the Telegram bridge. At most three run at once. Jobs can survive a bridge restart, but not a reboot.</p>
+<p>Long tool output is trimmed for context and saved temporarily for <code>read_file</code> to page through. Saved shell output masks credential-looking strings; do not rely on masking to make a secret safe to print.</p>
 <h2 id="web">Web access</h2>
-<p>Web tools are owner-only and need no approval. Fetching is limited to public HTTP(S) pages: no local networks, cloud metadata addresses or credentials. Search uses DuckDuckGo, or Brave Search if you add a key with <code>chelus setup web</code>.</p>
+<p>Owner-only web tools need no approval. Fetching is restricted to public HTTP(S) text pages: no local networks, cloud metadata addresses, cookies, or credentials. Search uses DuckDuckGo’s HTML page, or Brave Search when a key is configured. Rate limits can prevent results.</p>
+<p>The <a href="https://github.com/ClankClub/chelus/blob/main/docs/STATUS.md">verification notes</a> record which paths have been exercised live.</p>
 '''),
-    'guide/scheduling': page('Scheduled jobs', 'Give later a place.', 'Schedule a prompt or a script, and get the result in Telegram while the bridge is running.', r'''
+    'guide/scheduling': page('Scheduled jobs', 'Give later a place.', 'Schedule a prompt or script, then receive the result in Telegram while the bridge is running.', r'''
 <h2 id="create">Create a job</h2>
 ''' + code('chelus cron add --name tea "in 30m" Remind me the tea is ready\nchelus cron add "every day at 9am" Check the battery and tell me if it is under 30 percent') + r'''
-<p><code>in 30m</code> happens once; <code>30m</code> or <code>every 2h</code> repeats. Weekdays (<code>every monday 9am</code>), five-field cron and timestamps work too, in the device’s local time. You can also just ask in chat; the model’s <code>cron</code> tool asks before changing anything.</p>
-<h2 id="manage">Inspect, pause, remove</h2>
+<p>Options go before the schedule. Use <code>in 30m</code> for a one-shot job; <code>30m</code> or <code>every 2h</code> is recurring. Weekday schedules, five-field cron, and timestamps are also supported. Times use the phone’s local timezone.</p>
+<p>You can also ask Chelus in chat to create a reminder. Its owner-only <code>cron</code> tool asks before creating, updating, resuming, running, or removing a job. Pausing needs no approval. The tool is unavailable inside scheduled runs.</p>
+<h2 id="manage">Inspect, pause, or remove</h2>
 ''' + code('chelus cron\nchelus cron runs\nchelus cron pause JOB\nchelus cron resume JOB\nchelus cron run JOB\nchelus cron remove JOB') + r'''
-<p>In Telegram, <code>/cron</code> does the same without the model, so you can stop a noisy job while the provider is down.</p>
+<p>Replace <code>JOB</code> with a listed job ID. In Telegram, <code>/cron</code> and <code>/cron pause|resume|run|remove JOB</code> manage jobs without the model, so you can stop a noisy job during a provider outage. <code>run</code> queues it for the bridge’s next tick.</p>
 <h2 id="permissions">Unattended means nobody can approve</h2>
-<p>Each scheduled prompt starts a fresh conversation. Risky tools work only with an existing “Always” grant for that exact action. A reply of <code>[SILENT]</code> sends nothing. A recurring job that was missed catches up once.</p>
+<p>Each scheduled prompt starts with a fresh conversation. Risky tools can use only an existing “Always” grant for that exact action; denied tools are listed in the result. A reply of <code>[SILENT]</code> sends nothing.</p>
+<p>Recurring messages include the next run and how to stop the job. Missed runs catch up once and are marked late. The bridge can carry delivered job context into your next conversation turn.</p>
 <h2 id="scripts">Skip the model when a script will do</h2>
-<p>Put a script in <code>~/.local/share/chelus/scripts/</code>. This example assumes you wrote <code>battery.py</code>; it isn’t bundled.</p>
+<p>Place a script under <code>~/.local/share/chelus/scripts/</code>, then create a script job. This example assumes you have written <code>battery.py</code>; it is not a bundled script.</p>
 ''' + code('chelus cron add --name battery --script battery.py --no-agent "every day at 9am"') + r'''
-<p>With <code>--no-agent</code> the script’s output is the message and no tokens are used. Without it, the output becomes context for the prompt. Scripts run with key and token variables removed, a five-minute limit and bounded output.</p>
-<h2 id="reliability">The bridge is the clock</h2>
-<div class="callout"><strong>No bridge, no jobs.</strong><p>Jobs run only while <code>chelus telegram</code> is running. <a href="{{base}}guide/telegram/#keep-running">Termux:Boot</a> can restart it after a reboot. Multi-day unattended runs have not been logged.</p></div>
+<p>With <code>--no-agent</code>, script output becomes the Telegram message and no model tokens are used. Without it, output becomes context for the prompt. Scripts run in their own process group from the work folder, with a five-minute limit and bounded output.</p>
+<h2 id="reliability">Know the boundary</h2>
+<div class="callout"><strong>The bridge is the clock.</strong><p>Jobs run only while it runs. With <a href="{{base}}guide/telegram/#keep-running">Termux:Boot</a> it starts again after a reboot, and a missed run catches up once. Days of Doze haven’t been measured, so don’t treat a Termux process as a guaranteed notification service.</p></div>
+<p>Live device results and test-only paths are tracked in <a href="https://github.com/ClankClub/chelus/blob/main/docs/STATUS.md">project status</a>. The source <a href="https://github.com/ClankClub/chelus/blob/main/docs/hermes/cron.md">scheduler notes</a> cover the implementation.</p>
 '''),
-    'reference': page('Reference', 'The details, in reach.', 'Commands, configuration, local storage and the limits worth knowing.', r'''
-<h2 id="commands">Commands</h2>
-''' + code('chelus                       chat (chelus chat --new | --session 3)\nchelus ask "question"        one reply, then exit\nchelus status                provider, auth, channels (alias: doctor)\nchelus setup [section]       provider, telegram, web, features, skills, env\nchelus login [--status|--import|--logout]\nchelus model | reasoning\nchelus config [list|get|set|unset|path]\nchelus env [list|set|unset|path]\nchelus sessions | show N | usage\nchelus memory | notes [--check|NAME] | skills | persona\nchelus cron | jobs | approvals\nchelus telegram [setup|guests]', 'text') + r'''
-<p>Exit codes: <code>0</code> success, <code>1</code> model or API error, <code>2</code> configuration error, <code>130</code> interrupted.</p>
+    'reference': page('Reference', 'The details, in reach.', 'Commands, configuration, local storage, and the boundaries worth knowing.', r'''
+<h2 id="commands">Command reference</h2>
+''' + code('chelus --help\nchelus chat --new\nchelus chat --session 3\nchelus ask "your question"\nchelus sessions\nchelus show 3\nchelus usage\nchelus memory\nchelus notes\nchelus notes --check\nchelus notes NAME\nchelus skills --help\nchelus approvals --help\nchelus cron --help\nchelus telegram') + r'''
+<p>Exit codes: <code>0</code> success, <code>1</code> model/API error, <code>2</code> configuration error, <code>130</code> interrupted.</p>
 <h2 id="configuration">Configuration</h2>
-<p>Settings live in <code>~/.config/chelus/config.toml</code>. Unknown keys and wrong types are errors. <code>chelus config set</code> checks a value and rolls back a bad one.</p>
+<p>Optional settings live in <code>~/.config/chelus/config.toml</code>. Unknown keys and incorrect types are errors. Start small:</p>
+''' + code('model = "deepseek-flash"\nthinking = false\nreasoning_effort = "high"\nhistory_chars = 40000\nmax_iterations = 8\ncompaction = true\nskill_approval = "ask"', 'toml') + r'''
+<p>To use another OpenAI-compatible API, set <code>provider = "openai"</code> with <code>base_url</code>, <code>model</code>, and <code>api_key_env</code> or <code>api_key_file</code>. See <a href="{{base}}start/#other-models">Get started</a>.</p>
+<p><code>reasoning_effort</code> accepts <code>low</code>, <code>high</code>, or <code>max</code> and is sent only when thinking is enabled. <code>skill_approval</code> defaults to <code>ask</code>; <code>off</code> applies skill writes directly.</p>
+<p><code>workdir</code> is the starting folder for file tools and shell commands, and the guest file-access boundary. It defaults to your home directory; set an absolute path in <code>config.toml</code> to choose another folder.</p>
 <h2 id="defaults">Defaults from the source</h2>
-<p>Generated from <a href="https://github.com/tdotlab/chelus/blob/main/src/config.rs">src/config.rs</a> when the site builds. A temperature of <code>-1</code> means none is sent. Choosing ChatGPT or the local profile changes several of these.</p>
+<p>This table is generated from the checked-in <a href="https://github.com/ClankClub/chelus/blob/main/legacy/chelus/config.py">Settings class</a> when the site builds.</p>
 {{settings}}
 <h2 id="files">Where things live</h2>
-<div class="table-scroll"><table><thead><tr><th scope="col">Location</th><th scope="col">Contents</th></tr></thead><tbody><tr><td><code>~/.config/chelus/</code></td><td>Keys and sign-in, <code>config.toml</code>, <code>env</code>, <code>persona.md</code>.</td></tr><tr><td><code>~/.local/share/chelus/</code></td><td>Conversations, grants and jobs (SQLite), memory, skills, scripts.</td></tr><tr><td><code>~/.local/share/chelus/notes/</code></td><td>The notes folder, unless <code>notes_dir</code> says otherwise.</td></tr><tr><td><code>~/.cache/chelus/</code></td><td>Long tool output and the notes index. Safe to delete.</td></tr></tbody></table></div>
-<p><code>CHELUS_CONFIG_DIR</code>, <code>CHELUS_DATA_DIR</code> and <code>CHELUS_CACHE_DIR</code> move them. A <code>persona.md</code> changes the personality.</p>
-<h2 id="platform">Platforms</h2>
-<p>Chelus builds for Unix-like systems: Linux and Android. Native Windows is not supported. Static ARMv6, ARMv7, ARM64 and x86_64 builds have been tested in emulators or containers; only the devices on the <a href="{{base}}#devices">front page</a> have run it for real. The frozen <a href="https://github.com/tdotlab/chelus/blob/main/legacy/README.md">Python edition</a> covers places a compiled binary can’t go.</p>
-<h2 id="limits">Current limits</h2>
-<p>Pre-1.0, with no prebuilt releases. Android can terminate Termux, multi-day unattended operation is unproven, and web search depends on the upstream service. <a href="https://github.com/tdotlab/chelus/blob/main/docs/STATUS.md">Project status</a> separates automated tests from things seen on real devices.</p>
+<div class="table-scroll"><table><thead><tr><th>Location</th><th>Contents</th></tr></thead><tbody><tr><td><code>~/.config/chelus/</code></td><td>Credentials, optional config.toml, and persona.md.</td></tr><tr><td><code>~/.local/share/chelus/</code></td><td>Conversation storage, memory, skills, and job state.</td></tr><tr><td><code>~/.local/share/chelus/notes/</code></td><td>The notes folder, unless <code>notes_dir</code> points elsewhere.</td></tr><tr><td><code>~/.cache/chelus/</code></td><td>Temporary cached output, spill files and the notes search index. Safe to delete.</td></tr></tbody></table></div>
+<p><code>CHELUS_CONFIG_DIR</code>, <code>CHELUS_DATA_DIR</code>, and <code>CHELUS_CACHE_DIR</code> override those locations. <code>DEEPSEEK_API_KEY</code> overrides the key file. The old <code>CHELYS_CONFIG_DIR</code> and <code>CHELYS_DATA_DIR</code> variables remain supported during migration from the previous name.</p>
+<p>A custom <code>persona.md</code> changes the agent’s personality. These are private runtime paths; they belong outside the Git checkout.</p>
+<h2 id="platform">Platform &amp; inference</h2>
+<p>Python 3.11 or newer is required. Chelus’s core has no pip dependencies or native Python extensions. The demonstrated environment is a Galaxy A10e with Android 11 and 32-bit Termux; other hardware and operating systems have not been established as supported.</p>
+<p>Model inference is remote: DeepSeek by default, or another OpenAI-compatible API. The local agent sends prompts, relevant conversation context, and tool results to the provider. Telegram is also an external service. The experimental local profile runs a tiny model on the phone instead, with fewer tools; it is not part of the 1.0 release.</p>
+<h2 id="limits">Current limits &amp; release status</h2>
+<p>The checked-in project is pre-1.0. Restart after a reboot works with Termux:Boot, but Android can still terminate Termux, and days of unattended operation are not guaranteed. Search availability depends on the upstream service. A notes folder in shared storage has not been verified on a phone.</p>
+<p>The owner’s configured installation has demonstrated additional integrations, including email and deployment tools. Those are not all provided or documented by a fresh clone of the core.</p>
+<p>Read <a href="https://github.com/ClankClub/chelus/blob/main/docs/STATUS.md">project status</a> for the current distinction between automated tests, tests executed on the phone, and live model/device use.</p>
 <h2 id="attribution">License &amp; acknowledgments</h2>
-<p>MIT licensed. Chelus adapts ideas from <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> and is independent of Nous Research. See <a href="https://github.com/tdotlab/chelus/blob/main/NOTICE">NOTICE</a>.</p>
+<p>Chelus is MIT licensed and adapts ideas from <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>. It is independent of Nous Research. See the repository’s <a href="https://github.com/ClankClub/chelus/blob/main/NOTICE">NOTICE</a> for attribution.</p>
 ''', 'REFERENCE'),
 }

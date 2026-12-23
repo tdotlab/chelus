@@ -24,6 +24,7 @@ apk, out = sys.argv[1], Path(sys.argv[2])
 part = sys.argv[3] if len(sys.argv) > 3 else "all"
 out.mkdir(parents=True, exist_ok=True)
 MODEL = 3198
+KEY = "not-a-real-key"
 
 
 class Model(BaseHTTPRequestHandler):
@@ -38,9 +39,11 @@ class Model(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        known = self.headers.get("Authorization", "").startswith("Bearer ")
+        known = self.headers.get("Authorization", "") == f"Bearer {KEY}"
         self.head(200 if known else 401, "application/json")
-        self.wfile.write(json.dumps({"data": [{"id": "pretend-large"}, {"id": "pretend-small"}]}).encode())
+        # As long as the lists of services that have everyone's models.
+        names = ["pretend-large", "pretend-small"] + [f"zz-maker/filler-{i}" for i in range(300)]
+        self.wfile.write(json.dumps({"data": [{"id": n} for n in names]} if known else {"error": {"message": "bad key"}}).encode())
 
     def piece(self, delta, stop=None):
         choice = {"index": 0, "delta": delta, "finish_reason": stop}
@@ -199,11 +202,12 @@ count = 0
 
 
 def scroll_to(what):
-    """The list in the sidebar only shows what fits."""
+    """Lists only show what fits."""
     for _ in range(6):
         if find(what):
             return
-        box = next(n for n in nodes() if n.get("scrollable") == "true")
+        # The last one is on top of the others.
+        box = [n for n in nodes() if n.get("scrollable") == "true"][-1]
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", box["bounds"]))
         x = str((x1 + x2) // 2)
         adb("shell", "input", "swipe", x, str(y1 + (y2 - y1) * 3 // 4), x, str(y1 + (y2 - y1) // 4), "400")
@@ -241,17 +245,33 @@ def connect():
     tap("Set up")
     see("No model yet")
     shot("model")
-    tap("API key")
-    tap("OpenAI-compatible")
-    fill(0, "not-a-real-key")
-    fill(1, f"http://127.0.0.1:{MODEL}")
-    tap("Check and save")
-    see("Pick a model", 40)
-    shot("pick-model")
-    tap("pretend-small")
-    see("Choose model or reasoning")
-    shot("model-saved")
+    see("OpenRouter")
+    see("Anthropic")
+    tap("OpenRouter")
+    see("Get a key")
+    shot("openrouter")
     back()
+    scroll_to("Another service")
+    tap("Another service")
+    fill(0, f"http://127.0.0.1:{MODEL}")
+    fill(1, "wrong-key")
+    tap("Check the key")
+    see("turned the key down", 40)
+    shot("wrong-key")
+    tap("Back")
+    scroll_to("Another service")
+    tap("Another service")
+    fill(0, f"http://127.0.0.1:{MODEL}")
+    fill(1, KEY)
+    tap("Check the key")
+    see("The key works. Pick a model.", 40)
+    see("pretend-small")
+    fill(0, "filler 299")
+    see("zz-maker/filler-299")
+    gone("pretend-small")
+    shot("pick-model")
+    adb("shell", "input", "keyevent", *["DEL"] * 20)  # The box still has the cursor.
+    tap("pretend-small")
     see("What can I do?")
     shot("empty")
     # The other model, from the message box.
@@ -261,10 +281,29 @@ def connect():
         raise SystemExit(f"the model button is too low to tap: {pill}")
     tap("Model and reasoning: pretend-small")
     see("pretend-large")
-    see("Model settings")
+    see("Search all 302 models")
     shot("picker")
+    tap("Search all 302 models")
+    see("Search 302 models")
+    shot("all-models")
     tap("pretend-large")
+    back()
     see("Model and reasoning: pretend-large")
+
+
+def until(what, true, wait):
+    end = time.time() + wait
+    while time.time() < end:
+        if true():
+            return
+        time.sleep(1)
+    shot("failed")
+    raise SystemExit(f"never happened: {what}")
+
+
+def keeping():
+    """Whether the service that holds the phone awake is up."""
+    return f"{PKG}/.Keep" in adb("shell", "dumpsys", "activity", "services", PKG)
 
 
 def memory(when):
@@ -311,6 +350,16 @@ def chat():
     memory("while streaming")
     see("That is all of it.", 90)
     shot("long")
+
+    # Going to another app doesn't cut an answer short, and nothing is kept running after it.
+    new_chat()
+    message("Write me something long")
+    time.sleep(2)
+    adb("shell", "input", "keyevent", "HOME")
+    until("the notice that Chelus is working", keeping, 15)
+    until("the end of that notice", lambda: not keeping(), 60)
+    adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
+    see("That is all of it.")
 
     # A dump waits for the screen to hold still, so find where Stop will be before the text starts.
     new_chat()

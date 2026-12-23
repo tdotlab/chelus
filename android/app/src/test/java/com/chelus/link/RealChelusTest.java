@@ -249,6 +249,26 @@ public class RealChelusTest {
     }
 
     @Test
+    public void everyServiceIsOnOfferAndOnesWithAKeyCanBeGoneBackTo() {
+        List<Services.One> all = Services.from(call("provider.list"));
+        assertTrue(all.size() >= 12);
+        assertEquals("OpenRouter", all.get(0).name);
+        for (Services.One s : all) assertFalse(s.name, s.ready || s.kind.equals("key") && s.keyPage.isEmpty());
+        call("key.save", "provider", "openrouter", "key", "not-a-real-key", "model", "maker/model");
+        assertEquals("OpenRouter", chelus.model.service);
+        call("key.save", "provider", "custom", "key", "not-a-real-key-either", "base_url", model.url(), "model", "pretend");
+        chelus.listModels((r, p) -> {});
+        loop.until("the models", () -> chelus.offered() != null);
+        turn("please run it", "once");
+        // Its key is still there, so nobody has to type it again.
+        call("provider.use", "provider", "openrouter");
+        assertTrue(chelus.model.ready);
+        assertEquals("openrouter", chelus.model.provider);
+        assertNull("another service has other models", chelus.offered());
+        for (Services.One s : Services.from(call("provider.list"))) if (s.id.equals("openrouter")) assertEquals("In use", s.under());
+    }
+
+    @Test
     public void theMessageBoxCanListAndChangeTheModel() {
         connectModel();
         assertNull(chelus.offered());

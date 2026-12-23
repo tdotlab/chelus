@@ -1,8 +1,6 @@
 package com.chelus;
 
 import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
@@ -16,7 +14,6 @@ import android.os.PowerManager;
 public final class Keep extends Service {
 
     static final String STOP = "stop";
-    private static final String CHANNEL = "work";
     /** No single piece of work should hold the phone awake longer than this. */
     private static final long MOST = 60 * 60 * 1000;
 
@@ -24,9 +21,8 @@ public final class Keep extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        NotificationManager all = getSystemService(NotificationManager.class);
-        all.createNotificationChannel(new NotificationChannel(CHANNEL, "While Chelus works", NotificationManager.IMPORTANCE_LOW));
-        Notification n = new Notification.Builder(this, CHANNEL)
+        Notices.kinds(this);
+        Notification n = new Notification.Builder(this, Notices.WORK)
                 .setSmallIcon(R.drawable.ic_chat)
                 .setContentTitle("Chelus is working")
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),

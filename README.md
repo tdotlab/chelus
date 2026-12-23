@@ -92,7 +92,7 @@ ssh -t kindle 'HOME=/var/local/chelus-home /var/local/chelus'
 
 A native app with its own trimmed Termux inside, so there is nothing else to install. Chat is the home screen, with Chelus's avatar above it; a sidebar opens a real terminal, your files, memory, notes, skills, jobs and past conversations. Paste an API key for any of the providers below, or sign in to ChatGPT, inside the app.
 
-It is young. Test APKs come from the [Android app workflow](https://github.com/tdotlab/chelus/actions/workflows/android.yml) (GitHub sign-in needed to download; arm64 is about 31 MB, arm32 about 26 MB). Scheduled jobs don't wake the phone, approvals raise no notification, and test builds use a throwaway signing key. Full list and build steps: [android/README.md](android/README.md).
+It is young. Test APKs come from the [Android app workflow](https://github.com/tdotlab/chelus/actions/workflows/android.yml) (GitHub sign-in needed to download; arm64 is about 31 MB, arm32 about 26 MB). Memory, notes and skills can only be looked at in their pages, not edited there, and test builds use a throwaway signing key. Full list and build steps: [android/README.md](android/README.md).
 
 ### No Rust at all: Chelus Legacy
 

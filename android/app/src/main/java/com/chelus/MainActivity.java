@@ -53,6 +53,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     private Shelf shelf;
     private Files files;
     private Library library;
+    private Storage storage;
     private ModelPages models;
     private View chat;
     private ScrollView empty;
@@ -107,6 +108,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             }
 
             @Override public void model() { openModel(); }
+
+            @Override public void storage() { openPage("Storage", storage.home()); }
         });
         root.addView(inside);
         shelf = new Shelf(this, look, this::covered);
@@ -116,7 +119,16 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             showTerminal(false);
             composer.addFile(path);
         });
-        library = new Library(this, chelus);
+        Library.Sure sure = (question, yes, then) -> {
+            sheetIsModels = false;
+            sheet.clear();
+            sheet.heading(question);
+            sheet.choice(yes, then);
+            sheet.choice("Keep it", () -> {});
+            sheet.show();
+        };
+        library = new Library(this, chelus, sure);
+        storage = new Storage(this, chelus, shelf, sure);
         models = new ModelPages(this, chelus, shelf);
         drawer = new Drawer(this, look, chelus, this::go);
         root.addView(drawer);
@@ -136,6 +148,30 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         base.watch(baseMoved);
         update();
         transcript.toEnd();
+        if (old == null) come(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        come(i);
+    }
+
+    /** From a notification: to the conversation or the job it was about. */
+    private void come(Intent i) {
+        // Reopened from the list of recent apps, it is an old tap.
+        if ((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        String job = i.getStringExtra("job");
+        long session = i.getLongExtra("session", 0);
+        if (job == null && session <= 0) return;
+        sheet.close();
+        if (page != null) closePage();
+        drawer.close();
+        if (inside.isOpen()) closeInside();
+        shelf.close();
+        showTerminal(false);
+        if (job != null) openPage("Job", library.job(job));
+        else chelus.show(session);
     }
 
     private final Runnable baseMoved = this::changed;
@@ -424,7 +460,10 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         transcript.refresh();
         drawer.refresh();
         if (inside.isOpen()) inside.refresh();
-        if (shelf.isOpen()) models.changed();
+        if (shelf.isOpen()) {
+            models.changed();
+            library.changed(shelf);
+        }
         if (was != asks) bars();
     }
 

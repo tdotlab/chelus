@@ -26,6 +26,8 @@ final class Inside extends FrameLayout {
         void dark(boolean dark);
 
         void model();
+
+        void storage();
     }
 
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT, FULL = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -84,6 +86,7 @@ final class Inside extends FrameLayout {
         LinearLayout first = group(in);
         model = row(first, "Model", "", v -> acts.model());
         row(first, "Look", look.dark ? "Dark" : "Light", v -> acts.dark(!look.dark));
+        row(first, "Storage", "", v -> acts.storage());
 
         LinearLayout second = group(in);
         row(second, "Test build", version(c), null);
@@ -92,8 +95,7 @@ final class Inside extends FrameLayout {
         if (tools > 0) row(second, "Its Linux tools, unpacked", mb(tools), null);
         memory = row(second, "Memory in use", "", null);
 
-        TextView later = look.prose("Memory, notes, skills and jobs are in the menu. Storage gets a row here "
-                + "once it's built.", 13, look.mute);
+        TextView later = look.prose("Memory, notes, skills and jobs are in the menu.", 13, look.mute);
         LinearLayout third = group(in);
         later.setPadding(0, look.px(10), 0, 0);
         third.addView(later);

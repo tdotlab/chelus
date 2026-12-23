@@ -99,6 +99,8 @@ public final class Conversation {
         public final String message;
         /** Unix seconds when it is worth trying again, or 0. */
         public final double retryAt;
+        /** What adding or removing a package would do now, when that is what changed. */
+        public JSONObject plan;
 
         public Problem(String type, String message, double retryAt) {
             this.type = type;
@@ -108,8 +110,10 @@ public final class Conversation {
 
         static Problem from(JSONObject o) {
             if (o == null) return new Problem("internal", "Something went wrong.", 0);
-            return new Problem(o.optString("type", "internal"), o.optString("message", "Something went wrong."),
+            Problem p = new Problem(o.optString("type", "internal"), o.optString("message", "Something went wrong."),
                     o.optDouble("retry_at", 0));
+            p.plan = o.optJSONObject("plan");
+            return p;
         }
     }
 
@@ -127,6 +131,8 @@ public final class Conversation {
         public final long session;
         public final String id, turn, step, tool, title, command, folder, detail, full, reason;
         public final boolean hidden;
+        /** When silence becomes a no, in seconds. */
+        public final double expires;
         public final List<Choice> choices = new ArrayList<>();
 
         Ask(JSONObject o) {
@@ -142,6 +148,7 @@ public final class Conversation {
             full = text(o, "full");
             reason = text(o, "reason");
             hidden = o.optBoolean("hidden_characters");
+            expires = o.optDouble("expires_at", 0);
             JSONArray c = o.optJSONArray("choices");
             for (int i = 0; c != null && i < c.length(); i++) {
                 JSONObject one = c.optJSONObject(i);

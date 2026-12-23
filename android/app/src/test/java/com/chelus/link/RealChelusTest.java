@@ -318,6 +318,68 @@ public class RealChelusTest {
         assertEquals("please run it", rows.get(0).title);
     }
 
+    private List<Kept> jobs() {
+        List<List<Kept>> got = new ArrayList<>();
+        chelus.list("job.list", (kept, p) -> got.add(kept));
+        loop.until("the jobs", () -> !got.isEmpty());
+        return got.get(0);
+    }
+
+    @Test
+    public void aJobRunsRingsAndSetsTheAlarm() throws Exception {
+        connectModel();
+        List<String> rung = new ArrayList<>();
+        double[] next = {-1};
+        chelus.alarm(at -> next[0] = at);
+        chelus.bell(new Chelus.Bell() {
+            @Override public void asked(Conversation.Ask a) {}
+
+            @Override public void settled(String ask) {}
+
+            @Override public void ended(long session, String words, boolean failed) {}
+
+            @Override public void job(String job, String name, String words, boolean failed) { rung.add(name + ": " + words); }
+
+            @Override public void back() {}
+        });
+        // Made in the terminal, behind the app's back.
+        ProcessBuilder add = new ProcessBuilder(System.getenv("CHELUS_BIN"), "cron", "add", "--name", "tea", "every day at 9am", "Say hello");
+        add.environment().clear();
+        add.environment().put("HOME", home.getPath());
+        assertEquals(0, add.redirectErrorStream(true).redirectOutput(new File(home, "said")).start().waitFor());
+        chelus.front(false);
+        loop.until("the alarm", () -> next[0] > System.currentTimeMillis() / 1000d);
+
+        Kept tea = jobs().get(0);
+        assertEquals("tea", tea.title);
+        assertEquals(tea.at, next[0], 1);
+        call("job.run", "job", tea.name);
+        loop.until("the result", () -> !rung.isEmpty());
+        assertEquals("tea: It works here.", rung.get(0));
+        JSONArray runs = call("job.history", "job", tea.name, "limit", 5).optJSONArray("runs");
+        assertEquals("ok", runs.optJSONObject(0).optString("status"));
+        assertTrue(jobs().get(0).under, jobs().get(0).under.endsWith("Last time: it worked"));
+
+        call("job.pause", "job", tea.name);
+        assertEquals("paused", jobs().get(0).state);
+        loop.until("no alarm", () -> next[0] == 0);
+        call("job.resume", "job", tea.name);
+        loop.until("the alarm again", () -> next[0] > 0);
+        chelus.check();
+        assertTrue(chelus.holding());
+        loop.until("the end of the look", () -> !chelus.holding());
+        call("job.remove", "job", tea.name);
+        assertTrue(jobs().isEmpty());
+    }
+
+    @Test
+    public void storageAddsUp() {
+        JSONObject r = call("storage.sizes", "app", 1000);
+        assertEquals(5, r.optJSONArray("layers").length());
+        assertTrue(r.optLong("free") > 0);
+        assertTrue(r.optLong("total") >= r.optLong("free"));
+    }
+
     @Test
     public void aProgramThatEndedWhileIdleIsStartedAgainWithTheHistory() {
         connectModel();

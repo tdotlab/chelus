@@ -43,6 +43,7 @@ public final class App extends Application {
     /** What the tools were like when Chelus last started, or null before it has. */
     private Base.State startedWith;
     private boolean keeping;
+    private Notices notices;
 
     @Override
     public void onCreate() {
@@ -55,6 +56,9 @@ public final class App extends Application {
                 base.home.getPath());
         shell = new Shell(base, chelus);
         chelus.onActivity(this::keep);
+        notices = new Notices(this);
+        chelus.bell(notices);
+        chelus.alarm(at -> Wake.at(this, at));
         base.watch(this::begin);
         begin();
         watchBattery();
@@ -66,6 +70,8 @@ public final class App extends Application {
     public Shell shell() { return shell; }
 
     public Chelus chelus() { return chelus; }
+
+    Notices notices() { return notices; }
 
     /** Starts Chelus when the tools are there, and again if they only arrive on a second try. */
     private void begin() {

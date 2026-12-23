@@ -22,6 +22,8 @@ public final class Kept {
     public String under = "";
     /** A job's instructions. */
     public String body = "";
+    /** Jobs: scheduled, paused, completed or error. */
+    public String state = "";
     /** Notes: when it changed. Jobs: when it runs next, or 0. */
     public double at;
 
@@ -64,11 +66,15 @@ public final class Kept {
             case "job.list":
                 for (JSONObject o : each(r, "jobs")) {
                     JSONObject last = o.optJSONObject("last");
-                    String how = text(o, "schedule") + ", " + text(o, "state");
-                    if (last != null) how += ". Last run: " + text(last, "status");
+                    String state = text(o, "state"), how = text(o, "schedule");
+                    if (state.equals("paused")) how += ", paused";
+                    else if (state.equals("completed")) how += ", done";
+                    else if (state.equals("error")) how += ", stopped by an error";
+                    if (last != null) how += ". Last time: " + went(text(last, "status"));
                     Kept k = of(text(o, "name"), how);
                     k.name = text(o, "id");
                     k.body = text(o, "prompt");
+                    k.state = state;
                     k.at = o.isNull("next_at") ? 0 : o.optDouble("next_at", 0);
                     out.add(k);
                 }
@@ -76,6 +82,18 @@ public final class Kept {
             default:
         }
         return out;
+    }
+
+    /** How a run of a job went, for a person. */
+    public static String went(String status) {
+        switch (status) {
+            case "ok": return "it worked";
+            case "silent": return "nothing to report";
+            case "failed": return "it failed";
+            case "missed": return "missed";
+            case "running": return "running now";
+            default: return "it was cut short";
+        }
     }
 
     private static void memory(List<Kept> out, JSONObject o, String title) {

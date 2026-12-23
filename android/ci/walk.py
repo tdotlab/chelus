@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walks through the app on a running emulator and takes a picture of each screen.
 
-    walk.py APK OUT_FOLDER [chat|terminal]
+    walk.py APK OUT_FOLDER [chat|terminal|away]
 
 Installs the APK, taps what a person would tap, and fails if a screen doesn't show what it should
 or the app crashes. The app runs the real Chelus; only the model is pretend, served from here and
@@ -54,6 +54,8 @@ class Model(BaseHTTPRequestHandler):
         last = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]
         role, said = last["role"], str(last.get("content"))
         self.head(200, "text/event-stream")
+        if "in a moment" in said:
+            time.sleep(6)  # Time to leave the app before the answer comes.
         try:
             if role == "tool":
                 denied = "denied" in said.lower()
@@ -306,6 +308,117 @@ def keeping():
     return f"{PKG}/.Keep" in adb("shell", "dumpsys", "activity", "services", PKG)
 
 
+def told(words):
+    """Whether a notification says that."""
+    return words in adb("shell", "dumpsys", "notification", "--noredact")
+
+
+def shade(open_=True):
+    adb("shell", "cmd", "statusbar", "expand-notifications" if open_ else "collapse")
+    time.sleep(1.5)
+
+
+def away():
+    """What happens while the person is doing something else, and what it all takes up."""
+    message("please run it in a moment")
+    time.sleep(1)
+    adb("shell", "input", "keyevent", "HOME")
+    until("a notification that asks", lambda: told("Run a shell command"), 40)
+    shade()
+    shot("asks")
+    tap("Run a shell command")
+    see("Allow once", 30)
+    tap("Allow once")
+    until("the end of that notification", lambda: not told("Run a shell command"), 20)
+    see("com.chelus/files/usr/bin/bash", 40)
+
+    new_chat()
+    message("please run it in a moment")
+    time.sleep(1)
+    adb("shell", "input", "keyevent", "HOME")
+    until("a second one", lambda: told("Run a shell command"), 40)
+    shade()
+    tap("Deny")
+    until("the answer", lambda: told("Left it alone."), 40)
+    shot("answered-away")
+    tap("Left it alone.")
+    see("You denied one command", 30)
+    gone("Chelus answered")
+
+    # A job, with the app closed and the phone in its deepest sleep.
+    tap("Terminal")
+    see("bash  ~", 120)
+    ask_shell("job", "chelus cron add --name tea 'in 2m' Say that the tea is ready")
+    back()
+    tap("Menu")
+    scroll_to("Jobs")
+    tap("Jobs")
+    see("tea")
+    shot("jobs")
+    adb("shell", "input", "keyevent", "HOME")
+    until("rest", lambda: not keeping(), 30)
+    time.sleep(3)
+    adb("shell", "am", "kill", PKG)
+    until("the end of the app", lambda: not adb("shell", "pidof", PKG, check=False).strip(), 20)
+    if f"{PKG}/.Wake" not in adb("shell", "dumpsys", "alarm"):
+        raise SystemExit("no alarm is set for the job")
+    adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
+    adb("shell", "dumpsys", "battery", "unplug")
+    adb("shell", "dumpsys", "deviceidle", "force-idle", check=False)
+    print("idle:", adb("shell", "dumpsys", "deviceidle", "get", "deep", check=False).strip())
+    until("what the job found", lambda: told("(tea)"), 240)
+    until("rest after the job", lambda: not keeping(), 30)
+    adb("shell", "dumpsys", "deviceidle", "unforce", check=False)
+    adb("shell", "dumpsys", "battery", "reset")
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
+    time.sleep(2)
+    shade()
+    shot("job-done")
+    tap("tea")
+    see("What it found", 40)
+    see("It works here.")
+    shot("job")
+    tap("Remove")
+    see("Remove tea?")
+    shot("job-remove")
+    tap("Remove it")
+    time.sleep(1)
+    place("Jobs")
+    see("No jobs yet")
+    back()
+
+    tap("Open Chelus")
+    tap("Storage")
+    see(" in all", 60)
+    shot("storage")
+    scroll_to("See what it takes")
+    fill(0, "no-such-program")
+    tap("See what it takes")
+    see("Unable to locate", 120)
+    adb("shell", "input", "keyevent", *["DEL"] * 20)
+    fill(0, "jq")
+    tap("See what it takes")
+    see("Free afterwards", 60)
+    shot("storage-plan")
+    tap("Add jq")
+    time.sleep(1)
+    shot("storage-adding")
+    see("jq is ready to use", 180)
+    tap("Back to storage")
+    see(" in all", 60)
+    scroll_to("oniguruma")
+    shot("storage-added")
+    tap("jq")
+    see("Remove jq", 60)
+    tap("Remove jq")
+    see("Remove jq?")
+    tap("Remove it")
+    see("jq is gone", 120)
+    back()
+    back()
+
+
 def memory(when):
     info = adb("shell", "dumpsys", "meminfo", PKG)
     m = re.search(r"TOTAL PSS:\s+(\d+)", info) or re.search(r"TOTAL\s+(\d+)", info)
@@ -549,6 +662,8 @@ try:
         chat()
     if part in ("terminal", "all"):
         terminal()
+    if part in ("away", "all"):
+        away()
 except BaseException:
     print("--- the log\n" + log() + "\n---")
     raise

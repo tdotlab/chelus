@@ -35,7 +35,8 @@ Jobs that run at a set time and message the owner. Chelus has its own scheduler:
 
 ## Pitfalls
 
-- Jobs run only while the Telegram bridge runs or the app is open and the device is awake.
+- In Termux and on Linux, jobs run only while the Telegram bridge runs and the device is awake. The
+  Android app wakes the phone for them, though a phone's battery saver can still make them late.
   Say this whenever the timing matters. An alarm clock is the right tool for waking up.
 - Nobody is there to approve anything. A job that needs the shell or writes files works
   only if the owner gave that exact action "Always" beforehand. Prefer tools that don't ask.

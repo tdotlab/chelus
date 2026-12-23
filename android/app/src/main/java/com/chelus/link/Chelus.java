@@ -39,6 +39,27 @@ public final class Chelus implements Link.Ear {
         void finished(String step, String how);
     }
 
+    /** What may have to reach the person while they are doing something else. */
+    public interface Bell {
+        /** Called again for every question still open whenever the app is left. */
+        void asked(Conversation.Ask ask);
+
+        /** That question is answered, stopped or too old. */
+        void settled(String ask);
+
+        /** A turn ended with nobody watching. */
+        void ended(long session, String words, boolean failed);
+
+        /** A job has something to say. */
+        void job(String job, String name, String words, boolean failed);
+
+        /** The person is back in the app. */
+        void back();
+    }
+
+    /** When Chelus next wants to be awake, in seconds, or 0. */
+    public interface Alarm { void next(double at); }
+
     public interface Answer {
         /** Exactly one of the two is null. */
         void got(JSONObject result, Conversation.Problem problem);
@@ -103,6 +124,8 @@ public final class Chelus implements Link.Ear {
     static final long HUSH_MS = 5000;
     /** Chelus is brought back by itself at most once in this long, so one that keeps dying is seen. */
     static final long REVIVE_MS = 60_000;
+    /** A look at what is due that isn't over by then won't be. A job that is running still counts. */
+    static final long CHECK_MS = 120_000;
 
     /** A message typed before Chelus could take it. */
     private static final class Held {
@@ -140,6 +163,19 @@ public final class Chelus implements Link.Ear {
     private Watcher watcher;
     private Commands commands;
     private Runnable activity;
+    private Bell bell;
+    private Alarm alarm;
+    private Runnable packages;
+    /** To do as soon as Chelus is there. */
+    private final List<Runnable> onceUp = new ArrayList<>();
+    /** Looks at what is due that haven't ended, by number, 0 for none. */
+    private int checking, checks;
+    /** A package is being added or removed. */
+    private boolean changingPackages;
+    /** The last thing the package manager said. */
+    public String packageLine = "";
+    /** Goes up whenever a job starts or ends, so a page about jobs knows to look again. */
+    public int jobNews;
     private boolean started, greeted, front, revived;
     /** Counts starts, so an answer to an earlier one is known for what it is. */
     private int starts;
@@ -176,6 +212,11 @@ public final class Chelus implements Link.Ear {
     /** Called on every change, screen or no screen, so the app can stay awake while there is work. */
     public void onActivity(Runnable r) { activity = r; }
 
+    /** Hears what may be worth a notification. */
+    public void bell(Bell b) { bell = b; }
+
+    public void alarm(Alarm a) { alarm = a; }
+
     public void start() {
         started = true;
         lost = false;
@@ -202,11 +243,15 @@ public final class Chelus implements Link.Ear {
             for (int i = 0; a != null && i < a.length(); i++) {
                 Conversation.Ask ask = new Conversation.Ask(a.optJSONObject(i));
                 asks.put(ask.session, ask);
+                if (bell != null && !front) bell.asked(ask);
             }
             // Back to where the person was, if there was such a place.
             long latest = r.optLong("session");
             if (open.id > 0 && open.id != latest) openChat(open.id, latest);
             else openChat(latest);
+            List<Runnable> now = new ArrayList<>(onceUp);
+            onceUp.clear();
+            for (Runnable what : now) what.run();
             tell();
         });
         tell();
@@ -232,7 +277,15 @@ public final class Chelus implements Link.Ear {
     /** The screen came to the front, or left it. */
     public void front(boolean now) {
         front = now;
-        if (!now) return;
+        if (bell != null) {
+            if (now) bell.back();
+            else for (Conversation.Ask a : asks.values()) bell.asked(a);
+        }
+        if (!now) {
+            // A job made in the terminal is news to it, and the alarm has to know before the phone sleeps.
+            if (connected) request("job.check", new JSONObject(), (r, p) -> {});
+            return;
+        }
         // Android may have ended Chelus, and its connections, while the app was away.
         if (lost) restart(false);
         else wake();
@@ -240,6 +293,46 @@ public final class Chelus implements Link.Ear {
 
     /** The way to the network may have changed: old connections are no good, and waiting is over. */
     public void wake() { if (connected) request("device.wake", new JSONObject(), (r, p) -> {}); }
+
+    private void whenUp(Runnable what) {
+        if (connected) what.run();
+        else {
+            onceUp.add(what);
+            if (lost) restart(false);
+        }
+    }
+
+    /**
+     * Has Chelus run what is due, starting it first if need be. {@link #holding} stays true until that
+     * is over, so the phone can go back to sleep then.
+     */
+    public void check() {
+        int mine = checking = ++checks;
+        main.after(CHECK_MS, () -> {
+            if (checking != mine) return;
+            checking = 0;
+            tell();
+        });
+        whenUp(() -> request("job.check", new JSONObject(), (r, p) -> {
+            if (r == null) checking = 0;
+            tell();
+        }));
+        tell();
+    }
+
+    /** Answers a question by its id, from outside the conversation it was asked in. */
+    public void answer(String ask, String choice) {
+        whenUp(() -> request("approval.answer", json("id", ask, "choice", choice), (r, p) -> {
+            // Too late, or answered already: either way there is nothing left to press.
+            if (r == null && bell != null) bell.settled(ask);
+        }));
+    }
+
+    /** Opens a conversation now, or once Chelus is there. */
+    public void show(long session) {
+        if (connected) openChat(session);
+        else if (open.id != session) open = new Conversation(session);
+    }
 
     private void noteWork() {
         cut.addAll(busy.keySet());
@@ -254,6 +347,7 @@ public final class Chelus implements Link.Ear {
         hushed.clear();
         making.clear();
         jobs.clear();
+        changingPackages = false;
         busy.clear();
         asks.clear();
         waiting.clear();
@@ -412,7 +506,13 @@ public final class Chelus implements Link.Ear {
     /** Any request whose answer a screen reads for itself: keys, models, signing out. */
     public void call(String method, JSONObject params, Answer a) {
         if (!connected) { a.got(null, away()); return; }
+        boolean changes = method.equals("package.apply");
+        if (changes) {
+            changingPackages = true;
+            packageLine = "";
+        }
         request(method, params, (r, p) -> {
+            if (changes) changingPackages = false;
             if (r != null && r.optJSONObject("model") != null) model = Model.from(r.optJSONObject("model"));
             // Another service has other models, and so may another key.
             if (r != null && (method.equals("key.save") || method.equals("provider.use"))) offered = null;
@@ -481,8 +581,13 @@ public final class Chelus implements Link.Ear {
         if (connected) request("device.battery", battery, (r, p) -> {});
     }
 
-    /** True while losing the app's process would lose work: a turn, a job or a sign-in under way. */
-    public boolean holding() { return connected && (working() || signIn != null && signIn.waiting()); }
+    /** True while losing the app's process would lose work: a turn, a job, a package or a sign-in under way. */
+    public boolean holding() {
+        return checking != 0 || connected && (working() || changingPackages || signIn != null && signIn.waiting());
+    }
+
+    /** Whether that job is running now. */
+    public boolean runs(String job) { return jobs.contains(job); }
 
     public boolean busy(long session) { return busy.containsKey(session); }
 
@@ -525,6 +630,9 @@ public final class Chelus implements Link.Ear {
     private Conversation.Problem away() {
         return new Conversation.Problem("gone", lost ? "Chelus isn't running." : "Chelus is still starting.", 0);
     }
+
+    /** Hears about every new {@link #packageLine}. */
+    public void onPackages(Runnable r) { packages = r; }
 
     // ---- What arrives
 
@@ -582,26 +690,57 @@ public final class Chelus implements Link.Ear {
                 open.note(text(o, "text"));
                 tell();
                 return;
+            case "job.next":
+                // A look at what is due always ends with this one.
+                if (alarm != null) alarm.next(o.isNull("at") ? 0 : o.optDouble("at", 0));
+                checking = 0;
+                tell();
+                return;
+            case "package.output": {
+                for (String l : text(o, "text").split("[\r\n]+")) if (!l.trim().isEmpty()) packageLine = l.trim();
+                if (packages != null) packages.run();
+                return;
+            }
             case "turn.start": busy.put(session, o.optString("turn")); break;
             case "turn.done": case "turn.stopped": case "turn.failed":
                 busy.remove(session);
                 asks.remove(session);
                 making.values().removeIf(s -> s == session);
+                if (bell != null && !front && !event.equals("turn.stopped")) {
+                    JSONObject error = o.optJSONObject("error");
+                    bell.ended(session, error == null ? text(o, "reply") : text(error, "message"), error != null);
+                }
                 break;
             case "step.start":
                 if (MAKES.contains(o.optString("tool"))) making.put(o.optString("step"), session);
                 break;
             case "step.end": making.remove(o.optString("step")); break;
-            case "job.start": jobs.add(o.optString("job")); break;
-            case "approval.asked":
-                if (asked == null) return;
-                asks.put(session, new Conversation.Ask(asked));
+            case "job.start":
+                jobs.add(o.optString("job"));
+                jobNews++;
                 break;
-            case "approval.closed": asks.remove(session); break;
+            case "approval.asked": {
+                if (asked == null) return;
+                Conversation.Ask ask = new Conversation.Ask(asked);
+                asks.put(session, ask);
+                if (bell != null && !front) bell.asked(ask);
+                break;
+            }
+            case "approval.closed":
+                asks.remove(session);
+                if (bell != null) bell.settled(o.optString("id"));
+                break;
             case "job.done": {
                 jobs.remove(o.optString("job"));
+                jobNews++;
                 making.values().removeIf(s -> s == session);
                 String said = text(o, "text");
+                JSONObject trouble = o.optJSONObject("error");
+                if (bell != null && !front) {
+                    if (trouble != null) bell.job(o.optString("job"), text(o, "name"), text(trouble, "message"), true);
+                    else if (!said.isEmpty() && !o.optString("status").equals("silent"))
+                        bell.job(o.optString("job"), text(o, "name"), said, false);
+                }
                 if (said.isEmpty() || o.optString("status").equals("silent")) { tell(); return; }
                 open.job(text(o, "name") + ", " + clock.time(o.optDouble("finished_at", 0)), said);
                 tell();

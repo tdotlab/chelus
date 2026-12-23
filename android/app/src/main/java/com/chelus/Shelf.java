@@ -262,6 +262,19 @@ final class Shelf extends FrameLayout {
         list.addView(row, new LinearLayout.LayoutParams(FULL, WRAP));
     }
 
+    /** A thing and its size, or another short fact, on one line. */
+    void fact(String name, String value) {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(look.px(36));
+        row.setPadding(look.px(10), look.px(4), look.px(10), look.px(4));
+        row.addView(look.prose(name, 14, look.ink), new LinearLayout.LayoutParams(0, WRAP, 1));
+        TextView v = look.text(value, 13, look.mute);
+        v.setPadding(look.px(12), 0, 0, 0);
+        row.addView(v);
+        list.addView(row, new LinearLayout.LayoutParams(FULL, WRAP));
+    }
+
     void heading(String name, String under) {
         TextView t = look.text(name, 13, look.ink);
         t.setTypeface(Look.MEDIUM);

@@ -13,9 +13,11 @@ sign-in. The app draws that list from what Chelus tells it, so a new service nee
 terminal and Files share the same home folder and programs as chat. What has run on a real phone is
 in [`docs/STATUS.md`](../docs/STATUS.md).
 
-Not built: waking the phone for scheduled jobs (they run only while Chelus is open and the phone is
-awake), approval notifications, the storage and package screens, editing or deleting memory, notes,
-skills and jobs from their pages, loading more than the last 100 turns of a conversation, a lasting
+While another app is in front, notifications say when Chelus needs an OK, has answered or has something
+from a scheduled job. Jobs wake the phone, also when the app is closed. A risky step can be turned down
+from its notification, but is only allowed in the app, with the whole command on screen.
+
+Not built: editing or deleting memory, notes and skills from their pages, loading more than the last 100 turns of a conversation, a lasting
 signing key, and upgrading the packages of the Linux base when the app updates.
 
 ## Get a test build
@@ -59,9 +61,9 @@ To also run the tests that drive a real Chelus, build one for your machine (`car
 - `MainActivity` is the only screen. `Header` stays put while chat and terminal trade places.
   `Transcript`, `AskPanel` and `Composer` (with the model and its reasoning) are the chat; `Drawer` is the sidebar; `Shelf` holds the
   pages it opens (`Files`, `ModelPages` for keys, signing in and picking a model, and `Library` for memory,
-  notes, skills and jobs); `Inside` is the page behind the avatar; `Sheet` is the menus.
+  notes, skills and jobs, `Storage` for what it all takes up and for adding programs); `Inside` is the page behind the avatar; `Sheet` is the menus.
 - `App` starts Chelus once the Linux base is unpacked, and tells it when the network changes. `Keep` is the foreground service that holds
-  the phone awake while Chelus works.
+  the phone awake while Chelus works, `Wake` the alarm for the next job, and `Notices` the notifications.
 - `term/`: `Base` unpacks the Linux system once, `Shell` is the one shell behind the terminal, and
   `Above` prints Chelus's commands above its prompt. `TerminalPane` is what you see of it.
 - `../terminal/` (module): Termux's terminal engine and view. Its README lists what was changed.

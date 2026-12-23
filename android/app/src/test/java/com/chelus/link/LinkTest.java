@@ -386,6 +386,99 @@ public class LinkTest {
         assertNull(chelus.open.turn);
     }
 
+    /** Notes what would have become a notification. */
+    private List<String> bell() {
+        List<String> rung = new ArrayList<>();
+        chelus.bell(new Chelus.Bell() {
+            @Override public void asked(Conversation.Ask a) { rung.add("asked " + a.title); }
+
+            @Override public void settled(String ask) { rung.add("settled"); }
+
+            @Override public void ended(long session, String words, boolean failed) { rung.add((failed ? "failed " : "ended ") + words); }
+
+            @Override public void job(String job, String name, String words, boolean failed) { rung.add(name + (failed ? " failed: " : ": ") + words); }
+
+            @Override public void back() { rung.add("back"); }
+        });
+        return rung;
+    }
+
+    @Test
+    public void whatHappensWhileThePersonIsAwayRings() {
+        List<String> rung = bell();
+        chelus.front(false);
+        send("What's eating my storage?");
+        clock.run(20_000);
+        assertNotNull(chelus.open.ask);
+        assertEquals(1, rung.size());
+        assertTrue(rung.get(0), rung.get(0).startsWith("asked "));
+        chelus.answer(chelus.open.ask.id, "once");
+        clock.run(20_000);
+        assertEquals("settled", rung.get(1));
+        assertTrue(rung.get(2), rung.get(2).startsWith("ended "));
+        assertEquals(3, rung.size());
+    }
+
+    @Test
+    public void inFrontNothingRingsUntilTheAppIsLeftWithAQuestionOpen() {
+        List<String> rung = bell();
+        chelus.front(true);
+        send("What's eating my storage?");
+        clock.run(20_000);
+        assertNotNull(chelus.open.ask);
+        assertEquals(Collections.singletonList("back"), rung);
+        chelus.front(false);
+        assertEquals(2, rung.size());
+        assertTrue(rung.get(1), rung.get(1).startsWith("asked "));
+    }
+
+    @Test
+    public void aJobThatHasSomethingToSayRingsAndAQuietOneDoesNot() {
+        List<String> rung = bell();
+        chelus.line("{\"event\":\"job.done\",\"job\":\"j1\",\"name\":\"Tea\",\"status\":\"ok\",\"text\":\"Ready\"}");
+        chelus.line("{\"event\":\"job.done\",\"job\":\"j1\",\"name\":\"Tea\",\"status\":\"silent\",\"text\":\"\"}");
+        chelus.line("{\"event\":\"job.done\",\"job\":\"j1\",\"name\":\"Tea\",\"status\":\"failed\",\"text\":\"\",\"error\":{\"type\":\"offline\",\"message\":\"No connection\"}}");
+        clock.run(10);
+        assertEquals(java.util.Arrays.asList("Tea: Ready", "Tea failed: No connection"), rung);
+    }
+
+    @Test
+    public void aLookAtWhatIsDueKeepsThePhoneAwakeUntilItIsOver() {
+        double[] next = {-1};
+        chelus.alarm(at -> next[0] = at);
+        assertFalse(chelus.holding());
+        chelus.check();
+        assertTrue(chelus.holding());
+        chelus.line("{\"event\":\"job.start\",\"job\":\"j1\"}");
+        chelus.line("{\"event\":\"job.next\",\"at\":1800009000.5}");
+        clock.run(10);
+        assertTrue("the job is still running", chelus.holding());
+        chelus.line("{\"event\":\"job.done\",\"job\":\"j1\",\"status\":\"silent\"}");
+        chelus.line("{\"event\":\"job.next\",\"at\":null}");
+        clock.run(10);
+        assertFalse(chelus.holding());
+        assertEquals(0, next[0], 0);
+    }
+
+    @Test
+    public void aLookThatNeverEndsDoesNotKeepThePhoneAwake() {
+        chelus.check();
+        assertTrue(chelus.holding());
+        clock.run(Chelus.CHECK_MS + 1);
+        assertFalse(chelus.holding());
+    }
+
+    @Test
+    public void aLookStartsChelusWhenItIsGone() {
+        chelus.closed("ended");
+        clock.run(10);
+        assertTrue(chelus.lost);
+        chelus.check();
+        assertTrue(chelus.holding());
+        clock.run(100);
+        assertTrue(chelus.connected);
+    }
+
     @Test
     public void aJobReportsIntoTheOpenConversation() {
         send("Finish a job");
@@ -526,9 +619,9 @@ public class LinkTest {
     public void aJobSaysWhenItRunsAndHowItWent() throws Exception {
         List<Kept> kept = Kept.from("job.list", new JSONObject("{\"jobs\":[{\"id\":\"j1\",\"name\":\"Digest\","
                 + "\"prompt\":\"Read\",\"schedule\":\"every 1d\",\"state\":\"scheduled\",\"next_at\":5,"
-                + "\"last\":{\"status\":\"completed\"}},{\"id\":\"j2\",\"name\":\"Old\",\"schedule\":\"once\","
+                + "\"last\":{\"status\":\"ok\"}},{\"id\":\"j2\",\"name\":\"Old\",\"schedule\":\"once\","
                 + "\"state\":\"paused\",\"next_at\":null,\"last\":null}]}"));
-        assertEquals("every 1d, scheduled. Last run: completed", kept.get(0).under);
+        assertEquals("every 1d. Last time: it worked", kept.get(0).under);
         assertEquals("j1", kept.get(0).name);
         assertEquals(5, kept.get(0).at, 0);
         assertEquals("once, paused", kept.get(1).under);

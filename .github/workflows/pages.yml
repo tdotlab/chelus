@@ -6,13 +6,13 @@ on:
     paths:
       - 'website/**'
       - 'assets/chelus-header.svg'
-      - 'legacy/chelus/config.py'
+      - 'src/config.rs'
       - '.github/workflows/pages.yml'
   pull_request:
     paths:
       - 'website/**'
       - 'assets/chelus-header.svg'
-      - 'legacy/chelus/config.py'
+      - 'src/config.rs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -61,3 +61,19 @@ jobs:
       - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # Only says what a visitor gets; a certificate or DNS problem isn't fixed by failing here.
+      - name: How the live site answers
+        continue-on-error: true
+        env:
+          PAGE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          name=$(echo "$PAGE" | cut -d/ -f3)
+          echo "$name points at: $(dig +short "$name" CNAME | tr '\n' ' ')"
+          echo "its DNS is kept at: $(dig +short "${name#*.}" NS | tr '\n' ' ')"
+          for url in "http://$name/" "https://$name/" "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/"; do
+            echo "== $url"
+            curl -sS -L -m 20 -o page.html -w 'ends at %{url_effective} with %{http_code}\n' "$url" || true
+            grep -o '<title>.*</title>' page.html || true
+            rm -f page.html
+          done
+          echo | openssl s_client -connect "$name:443" -servername "$name" 2>/dev/null | openssl x509 -noout -subject -enddate

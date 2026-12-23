@@ -2,17 +2,15 @@
 from __future__ import annotations
 
 import argparse
-import ast
 from html import escape
 from pathlib import Path
 import re
 import shutil
 from string import Template
 
-from content import PAGES, code
+from content import PAGES, REPO
 
 ROOT = Path(__file__).resolve().parent
-REPO = 'https://github.com/ClankClub/chelus'
 ORIGIN = 'https://chelus.clankclub.site'
 
 
@@ -23,25 +21,28 @@ def normalize_base(value: str) -> str:
 
 
 def settings_table() -> str:
-    """Read public config defaults without importing Chelus or touching user data."""
-    cfg = ROOT.parent / 'legacy/chelus/config.py'
-    if not cfg.is_file():
-        cfg = ROOT.parent / 'chelus/config.py'
-    tree = ast.parse(cfg.read_text(encoding='utf-8'))
-    settings = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Settings')
+    """Read the public defaults from the Rust source; no build of Chelus, no user data."""
+    source = (ROOT.parent / 'src/config.rs').read_text(encoding='utf-8')
+    block = re.search(r'impl Default for Settings \{.*?Self \{\n(.*?)\n        \}', source, flags=re.S)
+    if not block:
+        raise ValueError('Settings defaults moved; review the reference table extraction')
     rows = []
-    for node in settings.body:
-        if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):
-            continue
-        try:
-            value = ast.literal_eval(node.value)
-        except (ValueError, TypeError):
-            if node.target.id == 'workdir':
-                value = '~ (your home directory)'
-            else:
-                continue  # Private directory overrides use environment variables.
-        rendered = str(value).lower() if isinstance(value, bool) else str(value)
-        rows.append(f'<tr><td><code>{escape(node.target.id)}</code></td><td><code>{escape(rendered)}</code></td></tr>')
+    for name, raw in re.findall(r'^\s*(\w+): (.+),$', block.group(1), flags=re.M):
+        text = re.fullmatch(r'"(.*)"\.to_string\(\)', raw)
+        if name == 'workdir':
+            value = '~ (your home directory)'
+        elif name.endswith('_dir') and raw.startswith('default_'):
+            continue  # Private directory overrides use environment variables.
+        elif text:
+            value = text.group(1)
+        elif raw == 'String::new()':
+            value = ''
+        elif re.fullmatch(r'true|false|-?\d+(\.\d+)?', raw):
+            value = raw
+        else:
+            raise ValueError(f'Unreadable default for {name}: {raw}')
+        shown = f'<code>{escape(value)}</code>' if value else 'unset'
+        rows.append(f'<tr><td><code>{escape(name)}</code></td><td>{shown}</td></tr>')
     return '<div class="table-scroll"><table><thead><tr><th scope="col">Setting</th><th scope="col">Default</th></tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>'
 
 
@@ -65,7 +66,7 @@ def build(output: Path, base_path: str = '/chelus/') -> None:
     (output / 'assets/chelus-mark.svg').write_text(mark, encoding='utf-8')
     template = Template((ROOT / 'templates/base.html').read_text(encoding='utf-8'))
     home = (ROOT / 'templates/home.html').read_text(encoding='utf-8')
-    all_pages = {'': {'title': 'Small footprint. Real agency.', 'description': 'A persistent AI agent with tools, memory, and skills. Standard-library Python, demonstrated on 32-bit Termux.', 'body': home}, **PAGES}
+    all_pages = {'': {'title': 'One agent, every forgotten device', 'description': 'A small persistent AI agent in one native binary: Termux, a jailbroken Kindle, an Android app. Tools, memory, notes and skills.', 'body': home}, **PAGES}
     all_pages['404.html'] = {'title': 'Page not found', 'description': 'Find your way back to Chelus.', 'body': '<section class="not-found"><p class="eyebrow">404 / A WRONG TURN</p><h1>This path ends here.</h1><p>Let’s get you back to something useful.</p><a class="button" href="{{base}}">Back to Chelus <img src="{{base}}assets/icons/arrow-right.svg" alt="" width="22" height="22"></a></section>'}
     for route, page in all_pages.items():
         section = 'start' if route == 'start' else 'guide' if route.startswith('guide') else 'reference' if route == 'reference' else ''
@@ -76,7 +77,7 @@ def build(output: Path, base_path: str = '/chelus/') -> None:
         body = body.replace('{{base}}', base)
         toc = ''
         if route and route != '404.html':
-            links = [('', 'Overview'), ('telegram', 'Telegram'), ('memory-and-skills', 'Memory & skills'), ('notes', 'Notes'), ('tools-and-approvals', 'Tools & approvals'), ('scheduling', 'Scheduled jobs')]
+            links = [('', 'Overview'), ('kindle', 'Kindle'), ('android-app', 'Android app'), ('telegram', 'Telegram'), ('memory-and-skills', 'Memory & skills'), ('notes', 'Notes'), ('tools-and-approvals', 'Tools & approvals'), ('scheduling', 'Scheduled jobs')]
             sidebar = f'<a class="doc-top" href="{base}start/">Get started</a><p class="sidebar-label">GUIDE</p>'
             for slug, label in links:
                 target = 'guide' + ('/' + slug if slug else '')

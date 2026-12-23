@@ -33,6 +33,14 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
   - Bare `chelus notes`, `chelus cron run` for `--no-agent` jobs (no API key required), custom URL validation, and `login --status`/`--logout` verified.
 - **Not yet verified on device (Rust):** live Telegram interactive cards, Termux `aarch64` and `armv7` release binaries, multi-day unattended bridge/cron operation, and native Windows builds (Unix-only calls currently remain).
 
+## API providers by name
+
+Added 2026-12-23: OpenRouter, Anthropic, OpenAI, Google Gemini, xAI, Mistral, Groq, Moonshot AI and Z.ai, next to DeepSeek. Request formats follow each provider's documentation as of that day.
+
+- **Mocked tests:** `tests/app/providers.rs` drives the real process for all ten: a streamed turn with a tool call and its result, what has to be sent back within a turn, stop, refused settings, about twenty kinds of error, the list and switching for the app, and older config files. The setup wizard was walked through in a terminal with a custom address only.
+- **Memory** (x86_64, one turn in `chelus app`): its own memory is unchanged at 1.5 MB. The program is 151 KB larger.
+- **Not yet verified:** any of the new ones with a live key.
+
 ## Android app back end (`chelus app`)
 
 Added 2026-12-21. [APP_PROTOCOL.md](APP_PROTOCOL.md) describes it; the app itself lives in `android/`.

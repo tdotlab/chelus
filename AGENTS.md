@@ -19,7 +19,7 @@ The frozen, stdlib-only Python 3.11+ edition (**Chelus Legacy**) lives in [`lega
 - `main.rs`, `lib.rs`: binary entry point, `__job-worker` fast path, crate module root.
 - `cli.rs`, `manage.rs`, `setup.rs`, `term.rs`, `personas.rs`: CLI tree, setup hub, `status`/`config`/`env`/`jobs`/`persona`, wizards, terminal UI.
 - `agent.rs`, `guardrails.rs`, `repetition.rs`, `compaction.rs`, `spill.rs`: turn loop, limits, loop detection, context compaction, output spilling.
-- `provider.rs`, `codex_auth.rs`, `config.rs`, `fs_util.rs`: HTTPS API client, Codex OAuth, strict TOML config, `load_env_file()`, atomic `0600`/`0700` file utilities.
+- `provider.rs`, `providers.rs`, `wires.rs`, `claude.rs`, `codex_auth.rs`, `config.rs`, `fs_util.rs`: HTTPS API client, the table of API providers, their request formats (Claude's in `claude.rs`), Codex OAuth, strict TOML config, `load_env_file()`, atomic `0600`/`0700` file utilities.
 - `store.rs`, `memory.rs`, `session_search.rs`, `notes.rs`: SQLite WAL persistence, `MEMORY.md`/`USER.md`, FTS5 recall, Obsidian-compatible notes vault.
 - `skills/` (`mod.rs`, `tools.rs`, `guard.rs`), `learn.rs`, `review.rs`, `curator.rs`: skills, security scanning, background review, weekly curation.
 - `tools/` (`mod.rs`, `edit.rs`, `search.rs`, `web.rs`, `jobs.rs`), `approval.rs`: built-in tools, approval cards, exact-SHA256 grants.

@@ -202,6 +202,11 @@ def main(arch, out):
             to.write_bytes(f.read_bytes())
             to.chmod(0o700 if f.read_bytes().startswith(b"#!") else 0o600)
 
+    # What the base came with, so that Chelus can tell a program that was added from one it needs.
+    known = "etc/chelus-base.list"
+    (prefix / known).write_text("".join(f"{n}\n" for n in sorted(names)))
+    own = sorted(own + [known])
+
     # One fast address for everyone. Without a choice, pkg first tries some eighty servers one by one.
     mirrors = f"/data/data/{NEW.decode()}/files/usr/etc/termux/mirrors/default"
     if not (prefix / "etc/termux/mirrors/default").is_file():

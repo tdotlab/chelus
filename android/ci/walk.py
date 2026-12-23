@@ -368,8 +368,12 @@ def away():
         raise SystemExit("no alarm is set for the job")
     adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
     adb("shell", "dumpsys", "battery", "unplug")
-    adb("shell", "dumpsys", "deviceidle", "force-idle", check=False)
-    print("idle:", adb("shell", "dumpsys", "deviceidle", "get", "deep", check=False).strip())
+
+    def deep():
+        adb("shell", "dumpsys", "deviceidle", "force-idle", check=False)
+        return adb("shell", "dumpsys", "deviceidle", "get", "deep", check=False).strip() == "IDLE"
+
+    until("deep sleep", deep, 30)
     until("what the job found", lambda: told("(tea)"), 240)
     until("rest after the job", lambda: not keeping(), 30)
     adb("shell", "dumpsys", "deviceidle", "unforce", check=False)

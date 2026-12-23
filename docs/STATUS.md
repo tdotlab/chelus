@@ -46,10 +46,10 @@ Setup is in [README.md](../README.md); architecture in [ARCHITECTURE.md](ARCHITE
 Updated 2026-12-23. The APK carries `chelus app`, the Termux-derived base and the app; see [android/README.md](../android/README.md) for what is not built.
 
 - **On a phone:** the owner has used test builds 0.1.2 and 0.1.3 on a real phone. 0.1.2 found a false "Reconnecting" after the phone slept, `proot-distro` failing to install, and no quick way to change the model. The page that lists every provider came after 0.1.3 and has not been on a phone.
-- **On emulated phones** (GitHub Actions, small Android 11 and big Android 15, x86_64, a pretend model): `android/ci/walk.py` goes through the first run, a key that is turned down, a list of 302 models and its search, changing the model, a streamed answer that finishes while another app is in front, stop, approvals from chat and terminal, the sidebar's pages, a kill of the app and of Chelus alone, installing a package, turning the phone and large text.
+- **On emulated phones** (GitHub Actions, small Android 11 and big Android 15, x86_64, a pretend model): `android/ci/walk.py` goes through the first run, a key that is turned down, a list of 302 models and its search, changing the model, a streamed answer that finishes while another app is in front, stop, approvals from chat and terminal, the sidebar's pages, a kill of the app and of Chelus alone, installing a package, turning the phone and large text. It also answers an approval from its notification, sets a job, lets Android end the app, puts the phone in Doze and gets the job's notification, and adds and removes a program on the storage page.
 - **On ARM, without a phone:** the Linux tools and the Chelus program from the arm64 and arm32 APKs start in Termux's container image, and a package installs.
 - **Unit tests:** some of them drive a real host `chelus app` through the app's own link against a pretend model. The package hook repacked the real git, nodejs-lts, openssh, proot, proot-distro and python packages of 2026-12-22; `proot-distro` has not been run.
-- **Not yet verified:** any provider with a live API key from the app, and a night of Doze.
+- **Not yet verified:** any provider with a live API key from the app, notifications, jobs and the storage page on a real phone, a phone restart with a job waiting, a maker's own battery saver, and a night of Doze.
 - **Known risk:** Android 12 and later may kill child processes of apps that start many of them, which can affect long terminal jobs.
 
 ## API providers by name

@@ -407,7 +407,8 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     /** Colors the system's bars to match what is next to them. */
     @SuppressWarnings("deprecation")
     private void bars() {
-        boolean in = inside.isOpen(), over = in || shelf.isOpen();
+        // The shelf lies over the page behind the avatar when that page opened it.
+        boolean in = inside.isOpen() && !shelf.isOpen(), over = inside.isOpen() || shelf.isOpen();
         boolean askUp = !over && !onTerminal && ask.up();
         int top = in ? look.fill : look.bg, bottom = askUp ? look.fill : onTerminal && !over ? TerminalPane.BLACK : look.bg;
         getWindow().setStatusBarColor(top);

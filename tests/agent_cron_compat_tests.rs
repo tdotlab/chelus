@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
@@ -36,6 +36,31 @@ fn temp_settings(tmp: &TempDir) -> Settings {
 }
 
 /// Spawns a tiny single-threaded HTTP/1.1 mock server returning pre-queued (status, body) pairs.
+/// Reads a whole request. Answering after half of one would drop the connection on the client.
+fn read_request(stream: &mut TcpStream) -> String {
+    let mut got = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = stream.read(&mut buf).unwrap_or(0);
+        got.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&got).into_owned();
+        let Some((head, _)) = text.split_once("\r\n\r\n") else {
+            if n == 0 {
+                return text;
+            }
+            continue;
+        };
+        let want = head
+            .lines()
+            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        let start = got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        if n == 0 || got.len() >= start + want {
+            return text;
+        }
+    }
+}
+
 fn spawn_mock_server(responses: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<String>>>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -44,9 +69,7 @@ fn spawn_mock_server(responses: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<St
     let handle = thread::spawn(move || {
         for (status, body) in responses {
             if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 65536];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let req = read_request(&mut stream);
                 seen_clone.lock().unwrap().push(req);
                 let reason = match status {
                     200 => "OK",

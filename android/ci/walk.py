@@ -368,9 +368,11 @@ def away():
         raise SystemExit("no alarm is set for the job")
     adb("shell", "input", "keyevent", "KEYCODE_SLEEP")
     adb("shell", "dumpsys", "battery", "unplug")
+    # The plain Android 11 picture comes with deep sleep turned off.
+    adb("shell", "dumpsys", "deviceidle", "enable", check=False)
 
     def deep():
-        adb("shell", "dumpsys", "deviceidle", "force-idle", check=False)
+        print(adb("shell", "dumpsys", "deviceidle", "force-idle", check=False).strip())
         return adb("shell", "dumpsys", "deviceidle", "get", "deep", check=False).strip() == "IDLE"
 
     until("deep sleep", deep, 30)

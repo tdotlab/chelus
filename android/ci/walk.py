@@ -65,7 +65,7 @@ class Model(BaseHTTPRequestHandler):
                     self.piece({"content": f"Line {i} of a long answer.\n\n"})
                     time.sleep(.1)
                 self.piece({"content": "That is all of it."})
-            elif "please run" in said:
+            elif "please run" in said.lower():  # A keyboard may put a capital there.
                 command = "echo ran >> proof; command -v bash; echo from-the-shell"
                 call = {"name": "run_shell", "arguments": json.dumps({"command": command, "purpose": "To try it."})}
                 self.piece({"tool_calls": [{"index": 0, "id": f"c{time.time_ns()}", "function": call}]}, "tool_calls")
@@ -391,10 +391,10 @@ def chat():
         back()
         gone("Back")
 
-    # What was said is kept, and can be found again after the app is killed.
+    # What was said is kept: the last conversation is back after the app is killed, older ones are found.
     adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
-    see("What can I do?", 60)
+    see("Left it alone.", 60)
     tap("Menu")
     shot("drawer")
     tap("Search everything said")
@@ -454,7 +454,8 @@ def terminal():
     see("bash  ~")
     memory("with the terminal")
     enter("clear")
-    ask_shell("shared", "grep ran proof")  # Written by the command allowed in chat.
+    # Written by the command allowed in chat, in the folder the terminal was in at the time.
+    ask_shell("shared", "grep ran $PREFIX/etc/proof")
     shot("terminal-shared")
     ask_shell("install", "pkg install -y jq; echo '{\"a\": 41}' | jq '.a + 1'; "
                          "! grep -rl com.termux $PREFIX/bin/jq $PREFIX/lib/libjq.so", 240)

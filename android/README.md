@@ -10,8 +10,8 @@ same messages the real `chelus app` will use ([`docs/APP_PROTOCOL.md`](../docs/A
 can't think, go online or run anything, and the app says so on screen. The Memory, Notes, Skills and
 Jobs pages are read-only and, for now, show the stand-in's made-up samples, labelled as such. The
 **terminal and Files are real**: bash, `apt` and `pkg` from a trimmed Termux, and the folder they work
-in. The first run, storage, running jobs and notifications are not built yet. Nothing has run on a
-phone, only on emulators and in tests.
+in. The first run, storage, running jobs and notifications are not built yet. An early build has been
+tried on one phone; the rest is emulators and tests.
 
 ## Get a test build
 
@@ -76,7 +76,8 @@ When several apply, `connecting` comes first, then a one-time state, then the or
 `waiting_for_subagents` up to `working`. A state stays at least 0.7 s so quick tools don't make it
 flicker; `connecting` doesn't wait. A new state is a line in `AvatarState.Mood` and a rule for when.
 
-The turtle in the sidebar and behind the avatar is a still (`res/drawable-nodpi/tortoise.webp`).
+The turtle in the sidebar and behind the avatar is a still. It is kept as text (`assets/chelus_face.b64`, a WebP in
+base64), and `ui/Face.java` turns it back into a picture.
 
 ## Things that must stay as they are
 

@@ -13,7 +13,7 @@ import android.widget.TextView;
 
 import com.chelus.link.Conversation;
 import com.chelus.ui.Look;
-import com.chelus.ui.Mark;
+import com.chelus.ui.Peek;
 
 /**
  * Takes the composer's place while Chelus waits for an OK, so it can't be missed or typed past.
@@ -55,7 +55,7 @@ final class AskPanel extends FrameLayout {
         }
         since = SystemClock.uptimeMillis();
         setVisibility(VISIBLE);
-        Mark.Peek head = new Mark.Peek(getContext(), look.fill, look.on);
+        Peek head = new Peek(getContext(), look.fill, look.on);
         LayoutParams h = new LayoutParams(look.px(40), look.px(30), Gravity.TOP | Gravity.END);
         h.topMargin = -look.px(23);
         h.setMarginEnd(look.px(26));

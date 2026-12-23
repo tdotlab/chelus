@@ -25,7 +25,6 @@ import com.chelus.link.Conversation;
 import com.chelus.link.StandIn;
 import com.chelus.term.Shell;
 import com.chelus.ui.Look;
-import com.chelus.ui.Mark;
 import com.chelus.ui.Prose;
 
 import java.io.File;
@@ -38,8 +37,9 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * The whole app is this one screen. The header stays put; below it, chat and the terminal trade
- * places. The drawer, the inside of the shell and menus open on top.
+ * The whole app is this one screen. Chat is home, with the avatar above it; the terminal takes its
+ * place under the same header. The sidebar, its pages, the page behind the avatar and menus open on
+ * top.
  */
 public final class MainActivity extends Activity implements Chelus.Watcher {
 
@@ -48,9 +48,10 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
 
     private Look look;
     private Chelus chelus;
-    private Mark mark;
-    private TextView status;
-    private ImageView swap;
+    private Header header;
+    private Shelf shelf;
+    private Files files;
+    private Library library;
     private View chat, empty;
     private TerminalPane terminal;
     private Shell shell;
@@ -77,7 +78,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setClipChildren(false);
-        column.addView(header(), new LinearLayout.LayoutParams(FULL, LinearLayout.LayoutParams.WRAP_CONTENT));
+        column.addView(header = header(), new LinearLayout.LayoutParams(FULL, WRAP));
         FrameLayout stage = new FrameLayout(this);
         stage.setClipChildren(false);
         stage.addView(chat = chat());
@@ -98,16 +99,24 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
             }
         });
         root.addView(inside);
-        drawer = new Drawer(this, look, chelus);
+        shelf = new Shelf(this, look, this::covered);
+        root.addView(shelf);
+        files = new Files(this, ((App) getApplication()).base().home, path -> {
+            shelf.close();
+            showTerminal(false);
+            composer.addFile(path);
+        });
+        library = new Library(this, chelus);
+        drawer = new Drawer(this, look, chelus, this::go);
         root.addView(drawer);
         sheet = new Sheet(this, look);
         root.addView(sheet);
         setContentView(root);
 
         if (old != null) {
-            ArrayList<String> files = old.getStringArrayList("files");
+            ArrayList<String> attached = old.getStringArrayList("files");
             if (old.getString("screen") != null) composer.addScreen(old.getString("screen"));
-            if (files != null) for (String f : files) composer.addFile(f);
+            if (attached != null) for (String f : attached) composer.addFile(f);
             if (old.getBoolean("inside")) inside.open();
             onTerminal = old.getBoolean("terminal");
         }
@@ -135,43 +144,13 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
 
     // ---- Parts of the screen
 
-    private View header() {
-        LinearLayout h = new LinearLayout(this);
-        h.setGravity(Gravity.CENTER_VERTICAL);
-        h.setPadding(look.px(10), 0, look.px(2), 0);
-        h.setMinimumHeight(look.px(48)); // Taller with large text.
-
-        LinearLayout me = new LinearLayout(this);
-        me.setGravity(Gravity.CENTER_VERTICAL);
-        me.setPadding(look.px(6), 0, look.px(6), 0);
-        me.setBackground(look.press(look.box(0, 0, 9), look.bg));
-        me.setContentDescription("Open Chelus");
-        me.setOnClickListener(v -> openInside());
-        Look.role(me, "android.widget.Button");
-        mark = new Mark(this, look.title, look.bg);
-        me.addView(mark, new LinearLayout.LayoutParams(look.px(30), look.px(30)));
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.setPadding(look.px(9), 0, 0, 0);
-        words.addView(look.title("Chelus", 20, look.title));
-        status = look.text("", 12, look.mute);
-        status.setSingleLine();
-        // Not the default full width: a text view that wide doesn't ask for more room when it changes.
-        words.addView(status, new LinearLayout.LayoutParams(WRAP, WRAP));
-        me.addView(words);
-        me.setMinimumHeight(look.px(44));
-        h.addView(me, new LinearLayout.LayoutParams(WRAP, WRAP));
-        h.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-
-        swap = look.icon(R.drawable.ic_terminal, "Terminal", look.ink);
-        swap.setOnClickListener(v -> showTerminal(!onTerminal));
-        h.addView(swap, new LinearLayout.LayoutParams(look.px(44), look.px(44)));
-        ImageView menu = look.icon(R.drawable.ic_menu, "Conversations", look.ink);
-        menu.setOnClickListener(v -> {
+    private Header header() {
+        Header h = new Header(this, look, this::openInside);
+        h.swap.setOnClickListener(v -> showTerminal(!onTerminal));
+        h.menu.setOnClickListener(v -> {
             composer.hideKeyboard();
-            drawer.open();
+            drawer.open(onTerminal ? Drawer.Place.TERMINAL : Drawer.Place.CHAT);
         });
-        h.addView(menu, new LinearLayout.LayoutParams(look.px(44), look.px(44)));
         return h;
     }
 
@@ -243,19 +222,46 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         chat.setVisibility(show ? View.INVISIBLE : View.VISIBLE);
         terminal.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
         terminal.show(show);
-        swap.setImageResource(show ? R.drawable.ic_chat : R.drawable.ic_terminal);
-        swap.setContentDescription(show ? "Back to chat" : "Terminal");
+        header.swap.setImageResource(show ? R.drawable.ic_chat : R.drawable.ic_terminal);
+        header.swap.setContentDescription(show ? "Back to chat" : "Terminal");
+        header.fold(show);
         bars();
+    }
+
+    private void go(Drawer.Place place) {
+        composer.hideKeyboard();
+        if (inside.isOpen()) closeInside();
+        switch (place) {
+            case CHAT: shelf.close(); showTerminal(false); break;
+            case TERMINAL: shelf.close(); showTerminal(true); break;
+            case FILES: openPage(place, files.root()); break;
+            case MEMORY: openPage(place, library.memory()); break;
+            case NOTES: openPage(place, library.notes()); break;
+            case SKILLS: openPage(place, library.skills()); break;
+            case JOBS: openPage(place, library.jobs()); break;
+            case CHELUS: shelf.close(); openInside(); break;
+        }
+    }
+
+    private void openPage(Drawer.Place place, Shelf.Page page) {
+        shelf.open(place.name, page);
+        covered();
     }
 
     private void openInside() {
         composer.hideKeyboard();
         inside.open();
-        bars();
+        covered();
     }
 
     private void closeInside() {
-        inside.close(this::bars);
+        inside.close(this::covered);
+    }
+
+    /** Something opened over the chat, or closed. */
+    private void covered() {
+        header.avatar.rest(shelf.isOpen() || inside.isOpen());
+        bars();
     }
 
     @Override
@@ -264,6 +270,7 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         if (sheet.isOpen()) sheet.close();
         else if (page != null) closePage();
         else if (drawer.isOpen()) drawer.close();
+        else if (shelf.isOpen()) shelf.back();
         else if (inside.isOpen()) closeInside();
         else if (onTerminal) {
             if (!terminal.back()) showTerminal(false);
@@ -274,9 +281,9 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     /** Colors the system's bars to match what is next to them. */
     @SuppressWarnings("deprecation")
     private void bars() {
-        boolean in = inside.isOpen();
-        boolean askUp = !in && !onTerminal && ask.up();
-        int top = in ? look.fill : look.bg, bottom = askUp ? look.fill : onTerminal && !in ? TerminalPane.BLACK : look.bg;
+        boolean in = inside.isOpen(), over = in || shelf.isOpen();
+        boolean askUp = !over && !onTerminal && ask.up();
+        int top = in ? look.fill : look.bg, bottom = askUp ? look.fill : onTerminal && !over ? TerminalPane.BLACK : look.bg;
         getWindow().setStatusBarColor(top);
         getWindow().setNavigationBarColor(bottom);
         int f = 0;
@@ -307,9 +314,12 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
     private void update() {
         Conversation c = chelus.open;
         boolean asks = c.ask != null, works = c.turn != null;
-        String now = !chelus.connected ? "Not running" : asks ? "Needs an OK" : works ? "Working" : "Awake";
-        status.setText(chelus.standIn ? "Stand-in: " + now.toLowerCase(java.util.Locale.ROOT).replace("ok", "OK") : now);
-        mark.state(!chelus.connected ? Mark.ASLEEP : asks ? Mark.ASKING : works ? Mark.WORKING : Mark.AWAKE);
+        String now = now(chelus);
+        String said = chelus.standIn ? "Stand-in: " + now.toLowerCase(java.util.Locale.ROOT).replace("ok", "OK") : now;
+        header.status(said);
+        drawer.status(said);
+        // Chelus has no subagents, so there is never anyone to wait for.
+        header.avatar.facts(chelus.reaching(), false, chelus.making(), chelus.working());
         empty.setVisibility(chelus.standIn && c.items.isEmpty() && !works ? View.VISIBLE : View.GONE);
         if (asks && !ask.up()) composer.hideKeyboard();
         boolean was = ask.up();
@@ -322,18 +332,27 @@ public final class MainActivity extends Activity implements Chelus.Watcher {
         if (was != asks) bars();
     }
 
+    /** What Chelus is doing, in a word or two. It is one agent, so this counts every conversation. */
+    static String now(Chelus chelus) {
+        if (!chelus.connected) return chelus.lost ? "Not running" : "Connecting";
+        if (chelus.anyAsking()) return "Needs an OK";
+        if (chelus.reaching()) return "Reconnecting";
+        if (chelus.making()) return "Making something";
+        return chelus.working() ? "Working" : "Awake";
+    }
+
     // ---- Holding a message
 
     private void hold(Conversation.Item it) {
         sheet.open(
                 "Copy", (Runnable) () -> Prose.copy(this, it.text),
-                "Select text", (Runnable) () -> openPage(it.text),
+                "Select text", (Runnable) () -> openMessage(it.text),
                 "Share", (Runnable) () -> startActivity(Intent.createChooser(
                         new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it.text), null)));
     }
 
     /** One message on its own, where any part of it can be selected. */
-    private void openPage(String text) {
+    private void openMessage(String text) {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         p.setBackgroundColor(look.bg);

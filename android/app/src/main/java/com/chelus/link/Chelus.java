@@ -7,10 +7,13 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The app's side of the link: sends requests, matches answers to them, and keeps conversations up to
@@ -52,6 +55,20 @@ public final class Chelus implements Link.Ear {
         void got(List<Row> rows);
     }
 
+    /** The answer to {@link #list}: the lines, or why there are none. */
+    public interface Keeping {
+        void got(List<Kept> kept, Conversation.Problem problem);
+    }
+
+    /** The answer to {@link #read}: the whole text, or why there is none. */
+    public interface Reading {
+        void got(String words, Conversation.Problem problem);
+    }
+
+    /** Tools that leave something behind. While one runs, Chelus is making something. */
+    private static final Set<String> MAKES = new HashSet<>(Arrays.asList(
+            "write_file", "edit_file", "note_write", "note_edit", "skill_manage"));
+
     /** How the phone writes a time of day. Android knows, this class does not. */
     public interface Clock { String time(double seconds); }
 
@@ -64,6 +81,11 @@ public final class Chelus implements Link.Ear {
     private final Map<Long, Conversation.Ask> asks = new HashMap<>();
     /** Which turn runs in which conversation. */
     private final Map<Long, String> busy = new HashMap<>();
+    /** Turns that can't reach the model and will try again. */
+    private final Set<String> retrying = new HashSet<>();
+    /** Steps under way that are writing something, and whose conversation each is in. */
+    private final Map<String, Long> making = new HashMap<>();
+    private final Set<String> jobs = new HashSet<>();
     private long requests;
     private String folder;
     private Watcher watcher;
@@ -73,6 +95,8 @@ public final class Chelus implements Link.Ear {
     public final boolean standIn;
     public String version = "";
     public boolean connected;
+    /** It was there and is gone, or never answered properly. Not connected and not lost is starting up. */
+    public boolean lost;
 
     public Chelus(Link link, Later main, Clock clock, String home) {
         this.link = link;
@@ -92,7 +116,7 @@ public final class Chelus implements Link.Ear {
     public void start() {
         link.start(this);
         request("hello", json("protocol", 1, "app", "0.1", "folder", folder), (r, p) -> {
-            if (r == null) { open.cutOff(p); tell(); return; }
+            if (r == null) { lost = true; open.cutOff(p); tell(); return; }
             connected = true;
             version = r.optString("chelus");
             JSONArray a = r.optJSONArray("approvals");
@@ -226,6 +250,42 @@ public final class Chelus implements Link.Ear {
 
     public boolean asking(long session) { return asks.containsKey(session); }
 
+    // ---- What Chelus is doing, over all its conversations and jobs
+
+    /** Some conversation is waiting for an OK. */
+    public boolean anyAsking() { return !asks.isEmpty(); }
+
+    /** Not heard from yet, or waiting to try the model again. */
+    public boolean reaching() { return !connected && !lost || !retrying.isEmpty(); }
+
+    /** A turn or a job is under way. One that waits for an OK isn't working. */
+    public boolean working() {
+        if (!jobs.isEmpty()) return true;
+        for (long session : busy.keySet()) if (!asks.containsKey(session)) return true;
+        return open.turn != null && !asks.containsKey(open.id);
+    }
+
+    public boolean making() {
+        for (long session : making.values()) if (!asks.containsKey(session)) return true;
+        return false;
+    }
+
+    // ---- What Chelus keeps
+
+    /** One of memory.list, note.list, skill.list or job.list. */
+    public void list(String method, Keeping to) {
+        if (!connected) { to.got(null, away()); return; }
+        request(method, new JSONObject(), (r, p) -> to.got(r == null ? null : Kept.from(method, r), p));
+    }
+
+    /** note.read or skill.read. */
+    public void read(String method, String name, Reading to) {
+        if (!connected) { to.got(null, away()); return; }
+        request(method, json("name", name), (r, p) -> to.got(r == null ? null : text(r, "text"), p));
+    }
+
+    private static Conversation.Problem away() { return new Conversation.Problem("gone", "Chelus isn't running.", 0); }
+
     // ---- What arrives
 
     @Override
@@ -235,6 +295,10 @@ public final class Chelus implements Link.Ear {
     public void closed(String why) {
         main.after(0, () -> {
             connected = false;
+            lost = true;
+            retrying.clear();
+            making.clear();
+            jobs.clear();
             busy.clear();
             asks.clear();
             waiting.clear();
@@ -267,21 +331,32 @@ public final class Chelus implements Link.Ear {
             case "turn.done": case "turn.stopped": case "turn.failed":
                 busy.remove(session);
                 asks.remove(session);
+                making.values().removeIf(s -> s == session);
                 break;
+            case "step.start":
+                if (MAKES.contains(o.optString("tool"))) making.put(o.optString("step"), session);
+                break;
+            case "step.end": making.remove(o.optString("step")); break;
+            case "job.start": jobs.add(o.optString("job")); break;
             case "approval.asked":
                 if (asked == null) return;
                 asks.put(session, new Conversation.Ask(asked));
                 break;
             case "approval.closed": asks.remove(session); break;
             case "job.done": {
+                jobs.remove(o.optString("job"));
+                making.values().removeIf(s -> s == session);
                 String said = text(o, "text");
-                if (said.isEmpty() || o.optString("status").equals("silent")) return;
+                if (said.isEmpty() || o.optString("status").equals("silent")) { tell(); return; }
                 open.job(text(o, "name") + ", " + clock.time(o.optDouble("finished_at", 0)), said);
                 tell();
                 return;
             }
             default:
         }
+        // Anything more from a turn means it is no longer waiting.
+        if (event.equals("turn.waiting")) retrying.add(o.optString("turn"));
+        else if (o.has("turn")) retrying.remove(o.optString("turn"));
         command(event, o);
         Conversation c = live.get(session);
         if (c == null && event.equals("notice")) c = open;

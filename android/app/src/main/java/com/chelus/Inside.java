@@ -14,11 +14,10 @@ import android.widget.TextView;
 
 import com.chelus.link.Chelus;
 import com.chelus.ui.Look;
-import com.chelus.ui.Mark;
 
 import java.io.File;
 
-/** Behind the shell mark: what Chelus carries. Rows appear here as the parts they open get built. */
+/** Behind the avatar: Chelus itself, and what it takes up on the phone. */
 final class Inside extends FrameLayout {
 
     interface Acts {
@@ -31,7 +30,6 @@ final class Inside extends FrameLayout {
 
     private final Look look;
     private final Chelus chelus;
-    private final Mark mark;
     private final TextView word, line, memory;
 
     Inside(Context c, Look look, Chelus chelus, Acts acts) {
@@ -69,8 +67,10 @@ final class Inside extends FrameLayout {
         top.setOrientation(LinearLayout.VERTICAL);
         top.setGravity(Gravity.CENTER_HORIZONTAL);
         top.setPadding(0, 0, 0, look.px(16));
-        mark = new Mark(c, look.title, look.bg);
-        top.addView(mark, new LinearLayout.LayoutParams(look.px(56), look.px(56)));
+        ImageView face = new ImageView(c);
+        face.setImageBitmap(com.chelus.ui.Face.get(c));
+        face.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        top.addView(face, new LinearLayout.LayoutParams(look.px(168), look.px(168)));
         word = look.title("", 26, look.title);
         word.setPadding(0, look.px(4), 0, look.px(4));
         top.addView(word, new LinearLayout.LayoutParams(WRAP, WRAP));
@@ -89,8 +89,8 @@ final class Inside extends FrameLayout {
         if (tools > 0) row(second, "Its Linux tools, unpacked", mb(tools), null);
         memory = row(second, "Memory in use", "", null);
 
-        TextView later = look.prose("Memory, notes, skills, jobs, storage and the model "
-                + "each get a row here as they're built.", 13, look.mute);
+        TextView later = look.prose("Memory, notes, skills and jobs are in the menu. Storage and the model "
+                + "get a row here once they're built.", 13, look.mute);
         LinearLayout third = group(in);
         later.setPadding(0, look.px(10), 0, 0);
         third.addView(later);
@@ -118,9 +118,7 @@ final class Inside extends FrameLayout {
     }
 
     void refresh() {
-        boolean asks = chelus.open.ask != null, works = chelus.open.turn != null;
-        mark.state(!chelus.connected ? Mark.ASLEEP : asks ? Mark.ASKING : works ? Mark.WORKING : Mark.AWAKE);
-        word.setText(!chelus.connected ? "Not running" : asks ? "Needs an OK" : works ? "Working" : "Awake");
+        word.setText(MainActivity.now(chelus));
         line.setText(chelus.standIn ? "This is a stand-in, not Chelus yet.\nIt can't think or touch your phone. The terminal is real."
                 : "Chelus " + chelus.version);
     }

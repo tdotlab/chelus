@@ -490,7 +490,9 @@ pub(crate) enum KeyPlace {
 }
 
 pub(crate) fn key_place(s: &Settings, p: &Provider) -> Option<KeyPlace> {
-    if fs::read_to_string(s.config_dir.join(p.key_file)).is_ok_and(|t| !t.trim().is_empty()) {
+    // Setup used to keep the key of any other service in openai.key; that one isn't OpenAI's.
+    let anothers = s.api_key_file == p.key_file && providers::of(s).is_none_or(|now| now.id != p.id);
+    if !anothers && fs::read_to_string(s.config_dir.join(p.key_file)).is_ok_and(|t| !t.trim().is_empty()) {
         return Some(KeyPlace::File);
     }
     std::env::var(p.key_env).is_ok_and(|v| !v.trim().is_empty()).then_some(KeyPlace::Env)

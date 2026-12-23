@@ -385,6 +385,10 @@ fn the_app_gets_the_list_and_can_change_over() {
     let s = c.session();
     assert_eq!(c.talk(s, "Hi")["reply"], "Hello.");
 
+    // Picking the one in use changes the model at most.
+    c.ok("provider.use", json!({ "provider": "openrouter", "model": "maker/plain" }));
+    assert!(fs::read_to_string(phone.path("cfg/config.toml")).unwrap().contains(&mock.url));
+
     // A key for another one, without a model: it starts with the usual one.
     let m = c.ok("key.save", json!({ "provider": "anthropic", "key": KEY }))["model"].clone();
     assert_eq!((m["provider"].as_str(), m["model"].as_str(), m["reasoning"].as_str()), (Some("anthropic"), Some("claude-opus-5-6"), Some("medium")));
@@ -408,6 +412,19 @@ fn the_app_gets_the_list_and_can_change_over() {
     assert_eq!((list["current"].as_str(), list["providers"][11]["base_url"].as_str()), (Some("custom"), Some(mock.url.as_str())));
     let (_, log) = c.close();
     assert!(!json!(log).to_string().contains(KEY));
+}
+
+#[test]
+fn a_key_that_an_older_setup_kept_for_another_service_never_goes_to_openai() {
+    let mock = Mock::script(vec![say(&["Hello."])]);
+    let phone = Phone::with(&mock, "");
+    assert!(phone.path("cfg/openai.key").exists());
+    let mut c = phone.hello();
+    let list = c.ok("provider.list", json!({}));
+    assert_eq!((list["current"].as_str(), list["providers"][2]["ready"].as_bool()), (Some("custom"), Some(false)));
+    assert_eq!(c.fails("provider.use", json!({ "provider": "openai" })), "signed_out");
+    let s = c.session();
+    assert_eq!(c.talk(s, "Hi")["reply"], "Hello.", "and the old setup still works");
 }
 
 #[test]

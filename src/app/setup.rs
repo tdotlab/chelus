@@ -252,17 +252,16 @@ fn use_provider(app: &App, p: &Value) -> Reply {
         let model = model.unwrap_or_else(|| if same { s.model.clone() } else { FIRST_CODEX_MODEL.to_string() });
         let base = if same { s.base_url.clone() } else { CODEX_BASE_URL.to_string() };
         vec![("provider", text("codex")), ("base_url", text(&base)), ("model", text(&model))]
-    } else if same && id == CUSTOM {
+    } else if same && id != "local" {
+        // Only the model can change; the address may be one of the person's own.
         vec![("model", text(model.as_deref().unwrap_or(&s.model)))]
     } else if let Some(known) = providers::PROVIDERS.iter().find(|x| x.id == id) {
         if key_place(&s, known).is_none() {
             return Err(AppError::new("signed_out", format!("Chelus has no key for {} yet.", known.name)));
         }
         let mut lines = service_lines(&s, known);
-        let model = model.unwrap_or_else(|| if same { s.model.clone() } else { known.model.to_string() });
-        if !same {
-            lines.extend(fresh_level(providers::levels(known, &model)));
-        }
+        let model = model.unwrap_or_else(|| known.model.to_string());
+        lines.extend(fresh_level(providers::levels(known, &model)));
         lines.push(("model", text(&model)));
         lines
     } else {
